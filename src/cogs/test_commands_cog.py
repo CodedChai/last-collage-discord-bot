@@ -11,7 +11,7 @@ from services.summary_service import (
     UserListeningData,
     compute_group_summary,
 )
-from formatters.summary_formatter import format_summary_text
+from formatters.summary_formatter import format_summary_text, split_message
 from services.weekly_collage_service import (
     fetch_user_listening_data,
     fetch_member_safe,
@@ -110,7 +110,8 @@ class TestCommandsCog(commands.Cog):
 
             test_text = "**[TEST PREVIEW]**\n" + text
 
-            await interaction.followup.send(test_text, ephemeral=True)
+            for chunk in split_message(test_text):
+                await interaction.followup.send(chunk, ephemeral=True)
 
         except Exception as e:
             logger.error(f"Error in test-weekly-summary: {e}", exc_info=True)

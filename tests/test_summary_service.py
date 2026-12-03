@@ -20,7 +20,11 @@ from services.summary_service import (
     compute_pair_overlap,
     compute_group_summary,
 )
-from formatters.summary_formatter import format_summary_text
+from formatters.summary_formatter import (
+    DISCORD_MESSAGE_LIMIT,
+    format_summary_text,
+    split_message,
+)
 
 
 def _make_user(
@@ -425,6 +429,57 @@ class TestFormatSummaryText:
         # Should contain YouTube link for shared track
         assert "https://www.youtube.com/results?search_query=" in text
         assert "[Shared - Track]" in text
+
+    def test_favorites_capped_at_three(self):
+        names = ["P", "Q", "R", "S", "T"]
+        a = _make_user("A", artists=names)
+        b = _make_user("B", artists=names)
+        text = format_summary_text(compute_group_summary([a, b]))
+        favorites = text.split("Group Favorite Artists:**")[1].split("\n\n")[0]
+        assert favorites.count("• ") == 3
+
+    def test_anthem_not_repeated_in_favorites(self):
+        names = ["Big", "Other"]
+        users = [
+            _make_user(n, artists=names, artist_plays={"Big": 20, "Other": 5})
+            for n in ["A", "B", "C"]
+        ]
+        summary = compute_group_summary(users)
+        assert summary.group_anthem.name == "Big"
+        text = format_summary_text(summary)
+        assert "• Big (" not in text
+        assert "• Other (A, B, C)" in text
+
+    def test_big_group_summary_fits_in_discord_messages(self):
+        users = []
+        for i in range(8):
+            tracks = {
+                (f"A Very Long Artist Name {j}", f"An Even Longer Track Title Number {j}"): 9
+                for j in range(10)
+            }
+            artists = [f"A Very Long Artist Name {j}" for j in range(10)]
+            users.append(_make_user(f"Listener With Long Name {i}", artists=artists, tracks=tracks))
+        text = format_summary_text(compute_group_summary(users))
+        assert len(text) > DISCORD_MESSAGE_LIMIT
+        chunks = split_message(text)
+        assert len(chunks) > 1
+        assert all(len(c) <= DISCORD_MESSAGE_LIMIT for c in chunks)
+        assert "\n".join(chunks).replace("\n", "") == text.replace("\n", "")
+
+
+class TestSplitMessage:
+    def test_short_text_is_one_chunk(self):
+        assert split_message("hello\nworld") == ["hello\nworld"]
+
+    def test_splits_between_lines(self):
+        lines = [f"line {i} " + "x" * 90 for i in range(50)]
+        chunks = split_message("\n".join(lines), limit=500)
+        assert all(len(c) <= 500 for c in chunks)
+        assert "\n".join(chunks).split("\n") == lines
+
+    def test_hard_splits_a_line_longer_than_the_limit(self):
+        chunks = split_message("y" * 1200, limit=500)
+        assert [len(c) for c in chunks] == [500, 500, 200]
 
 
 class TestHiddenGem:
