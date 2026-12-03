@@ -28,7 +28,7 @@ from services.db_service import (
     get_weekly_subscriber_count,
 )
 from services.summary_service import compute_group_summary
-from formatters.summary_formatter import format_summary_text
+from formatters.summary_formatter import format_summary_text, split_message
 from services.weekly_collage_service import (
     fetch_user_listening_data,
     fetch_member_safe,
@@ -219,7 +219,8 @@ class ScheduledCollageCog(commands.Cog):
         if len(user_data_list) >= 2:
             summary = compute_group_summary(user_data_list)
             text = format_summary_text(summary)
-            await channel.send(text)
+            for chunk in split_message(text):
+                await channel.send(chunk)
 
     async def _post_single_collage(self, guild, channel, schedule):
         member = await fetch_member_safe(guild, schedule.discord_user_id)
