@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 import time
@@ -61,6 +62,22 @@ def _check_for_errors(data: dict):
         raise LastFmError(code, message)
 
 
+# Last.fm error codes that are temporary and worth retrying.
+RETRYABLE_LASTFM_ERRORS = {8, 11, 16, 29}
+# HTTP statuses that won't succeed on retry when Last.fm gives no error code.
+NON_RETRYABLE_STATUSES = {400, 401, 403, 404}
+
+
+def _parse_error_body(body: str) -> dict | None:
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return None
+    if isinstance(data, dict) and "error" in data:
+        return data
+    return None
+
+
 class RetryableLastFmError(Exception):
     """Raised for non-200 responses that should be retried."""
 
@@ -100,11 +117,20 @@ async def _fetch_lastfm(
                 logger.info(f"Successfully fetched {method} for {username}")
                 status = "success"
                 return result
-            else:
-                logger.warning(
-                    f"Failed to fetch {method} for {username}: HTTP {response.status}"
+            body = await response.text(errors="replace")
+            error_data = _parse_error_body(body)
+            logger.warning(
+                f"Failed to fetch {method} for {username}: HTTP {response.status} "
+                f"body={body[:300]!r}"
+            )
+            if error_data is not None and error_data["error"] not in RETRYABLE_LASTFM_ERRORS:
+                _check_for_errors(error_data)
+            if response.status in NON_RETRYABLE_STATUSES and error_data is None:
+                raise LastFmError(
+                    response.status,
+                    f"Last.fm rejected the request (HTTP {response.status}).",
                 )
-                raise RetryableLastFmError(response.status, method, username)
+            raise RetryableLastFmError(response.status, method, username)
     except LastFmError:
         raise
     except (aiohttp.ClientError, RetryableLastFmError, asyncio.TimeoutError):
