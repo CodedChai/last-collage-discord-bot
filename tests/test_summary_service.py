@@ -430,13 +430,13 @@ class TestFormatSummaryText:
         assert "https://www.youtube.com/results?search_query=" in text
         assert "[Shared - Track]" in text
 
-    def test_favorites_capped_at_three(self):
-        names = ["P", "Q", "R", "S", "T"]
+    def test_favorites_capped_at_five(self):
+        names = ["P", "Q", "R", "S", "T", "U", "V"]
         a = _make_user("A", artists=names)
         b = _make_user("B", artists=names)
         text = format_summary_text(compute_group_summary([a, b]))
         favorites = text.split("Group Favorite Artists:**")[1].split("\n\n")[0]
-        assert favorites.count("• ") == 3
+        assert favorites.count("• ") == 5
 
     def test_anthem_not_repeated_in_favorites(self):
         names = ["Big", "Other"]

@@ -42,7 +42,7 @@ def _format_anthem(anthem: GroupAnthem) -> str:
 
 # Discord rejects messages longer than this.
 DISCORD_MESSAGE_LIMIT = 2000
-MAX_FAVORITES = 3
+MAX_FAVORITES = 5
 
 
 def _anthem_entry(anthem: Optional[GroupAnthem]) -> Optional[tuple[str, str]]:
