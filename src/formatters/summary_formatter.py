@@ -75,26 +75,48 @@ def _format_favorites(
     return lines
 
 
-def split_message(text: str, limit: int = DISCORD_MESSAGE_LIMIT) -> list[str]:
-    """Split text into chunks Discord will accept, breaking between lines."""
+def _pack(pieces: list[str], sep: str, limit: int) -> list[str]:
+    """Join pieces with sep into as few chunks as fit, never breaking a piece."""
     chunks: list[str] = []
     current = ""
-    for line in text.split("\n"):
-        while len(line) > limit:
-            if current:
-                chunks.append(current)
-                current = ""
-            chunks.append(line[:limit])
-            line = line[limit:]
-        candidate = f"{current}\n{line}" if current else line
-        if len(candidate) > limit:
+    for piece in pieces:
+        candidate = f"{current}{sep}{piece}" if current else piece
+        if current and len(candidate) > limit:
             chunks.append(current)
-            current = line
+            current = piece
         else:
             current = candidate
-    if current.strip():
+    if current:
         chunks.append(current)
     return chunks
+
+
+def split_message(text: str, limit: int = DISCORD_MESSAGE_LIMIT) -> list[str]:
+    """Split text into chunks Discord will accept.
+
+    Keeps whole sections (blocks separated by a blank line) together, so the
+    overview and each favorites list stay in one message. Only a section that
+    is too long on its own gets split, between lines, and only a single line
+    that is too long on its own gets cut.
+    """
+    if len(text) <= limit:
+        return [text]
+    pieces: list[str] = []
+    for section in text.split("\n\n"):
+        section = section.strip("\n")
+        if not section:
+            continue
+        if len(section) <= limit:
+            pieces.append(section)
+            continue
+        lines: list[str] = []
+        for line in section.split("\n"):
+            while len(line) > limit:
+                lines.append(line[:limit])
+                line = line[limit:]
+            lines.append(line)
+        pieces.extend(_pack(lines, "\n", limit))
+    return _pack(pieces, "\n\n", limit)
 
 
 def format_summary_text(summary: GroupSummary) -> str:

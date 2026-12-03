@@ -458,18 +458,31 @@ class TestFormatSummaryText:
                 for j in range(10)
             }
             artists = [f"A Very Long Artist Name {j}" for j in range(10)]
-            users.append(_make_user(f"Listener With Long Name {i}", artists=artists, tracks=tracks))
+            users.append(_make_user(f"Listener {i}", artists=artists, tracks=tracks))
         text = format_summary_text(compute_group_summary(users))
         assert len(text) > DISCORD_MESSAGE_LIMIT
         chunks = split_message(text)
         assert len(chunks) > 1
         assert all(len(c) <= DISCORD_MESSAGE_LIMIT for c in chunks)
         assert "\n".join(chunks).replace("\n", "") == text.replace("\n", "")
+        # Each favorites list stays whole inside one message.
+        for heading in ("Group Favorite Artists", "Group Favorite Tracks"):
+            holder = next(c for c in chunks if heading in c)
+            section = holder.split(heading)[1].split("\n\n")[0]
+            assert section.count("• ") == 5
 
 
 class TestSplitMessage:
     def test_short_text_is_one_chunk(self):
         assert split_message("hello\nworld") == ["hello\nworld"]
+
+    def test_keeps_sections_together(self):
+        sections = [f"Section {i}\n" + "\n".join(["z" * 80] * 4) for i in range(6)]
+        chunks = split_message("\n\n".join(sections), limit=800)
+        assert all(len(c) <= 800 for c in chunks)
+        for c in chunks:
+            for part in c.split("\n\n"):
+                assert part in sections
 
     def test_splits_between_lines(self):
         lines = [f"line {i} " + "x" * 90 for i in range(50)]
