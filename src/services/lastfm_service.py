@@ -43,6 +43,7 @@ LASTFM_ERROR_MESSAGES = {
     16: "A temporary error occurred on Last.fm. Please try again.",
     26: "The API key has been suspended. Please contact the bot administrator.",
     29: "Too many requests. Please wait a moment and try again.",
+    33: "Last.fm now requires a Pro subscription for this bot's API key. Please contact the bot administrator.",
 }
 
 

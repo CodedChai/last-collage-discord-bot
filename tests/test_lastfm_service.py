@@ -247,3 +247,19 @@ class TestNon200Responses:
             async with aiohttp.ClientSession() as session:
                 result = await fetch_top_tracks(session, "testuser", "7day")
         assert isinstance(result, TopTracksModel)
+
+
+class TestProRequiredError:
+    @pytest.mark.asyncio
+    async def test_pro_required_403_raises_friendly_message(self):
+        with aioresponses() as mocked:
+            mocked.get(
+                URL_PATTERN,
+                status=403,
+                payload={"error": 33, "message": "Pro Required"},
+            )
+            async with aiohttp.ClientSession() as session:
+                with pytest.raises(LastFmError) as exc_info:
+                    await fetch_top_tracks(session, "testuser", "7day")
+        assert exc_info.value.code == 33
+        assert "Pro subscription" in exc_info.value.message
