@@ -1,7 +1,7 @@
 from typing import Optional
 from urllib.parse import quote_plus
 
-from services.summary_service import GroupAnthem, GroupSummary, MatchHighlight
+from services.summary_service import GroupAnthem, GroupSummary, MatchHighlight, Suggestion
 
 
 def _youtube_url(query: str) -> str:
@@ -24,6 +24,12 @@ def _format_highlights(highlights: list[MatchHighlight]) -> str:
     if len(parts) == 1:
         return parts[0]
     return ", ".join(parts[:-1]) + f" and {parts[-1]}"
+
+
+def _format_suggestion(s: Suggestion) -> str:
+    url = _youtube_url(f"{s.artist} {s.track}")
+    plays = "play" if s.plays == 1 else "plays"
+    return f"{s.receiver}, try [{s.track}](<{url}>) by {s.artist} ({s.giver}: {s.plays} {plays})."
 
 
 def _format_anthem(anthem: GroupAnthem) -> str:
@@ -132,6 +138,8 @@ def format_summary_text(summary: GroupSummary) -> str:
         line = f"🎵 **{o.user_a}** and **{o.user_b}** are {o.percent}% in sync!"
         if o.highlights:
             line += f" Mostly {_format_highlights(o.highlights)}."
+        if summary.suggestions:
+            line += " 🎁 " + " ".join(_format_suggestion(s) for s in summary.suggestions)
         lines.append(line)
     else:
         lines.append("🎵 Everyone has pretty unique taste — no overlap found!")

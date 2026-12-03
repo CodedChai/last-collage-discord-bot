@@ -18,6 +18,7 @@ from services.lastfm_service import (
     fetch_top_tracks,
     fetch_top_albums,
     fetch_top_artists,
+    fetch_user_track_playcount,
 )
 from models import TopTracksModel, TopAlbumsModel, TopArtistsModel
 
@@ -272,3 +273,49 @@ class TestProRequiredError:
                     await fetch_top_tracks(session, "testuser", "7day")
         assert exc_info.value.code == 33
         assert "Pro subscription" in exc_info.value.message
+
+
+# --- fetch_user_track_playcount ---
+
+
+class TestFetchUserTrackPlaycount:
+    @pytest.mark.asyncio
+    async def test_returns_playcount(self):
+        with aioresponses() as mocked:
+            mocked.get(URL_PATTERN, payload={"track": {"name": "Song", "userplaycount": "7"}})
+            async with aiohttp.ClientSession() as session:
+                assert await fetch_user_track_playcount(session, "testuser", "Artist", "Song") == 7
+
+    @pytest.mark.asyncio
+    async def test_zero_plays(self):
+        with aioresponses() as mocked:
+            mocked.get(URL_PATTERN, payload={"track": {"name": "Song", "userplaycount": "0"}})
+            async with aiohttp.ClientSession() as session:
+                assert await fetch_user_track_playcount(session, "testuser", "Artist", "Song") == 0
+
+    @pytest.mark.asyncio
+    async def test_missing_playcount_is_unknown(self):
+        with aioresponses() as mocked:
+            mocked.get(URL_PATTERN, payload={"track": {"name": "Song"}})
+            async with aiohttp.ClientSession() as session:
+                assert await fetch_user_track_playcount(session, "testuser", "Artist", "Song") is None
+
+    @pytest.mark.asyncio
+    async def test_sends_username_and_track(self):
+        with aioresponses() as mocked:
+            mocked.get(URL_PATTERN, payload={"track": {"userplaycount": "0"}})
+            async with aiohttp.ClientSession() as session:
+                await fetch_user_track_playcount(session, "testuser", "Artist", "Song")
+            (_, url), _ = next(iter(mocked.requests.items()))
+        assert url.query["method"] == "track.getInfo"
+        assert url.query["username"] == "testuser"
+        assert url.query["artist"] == "Artist"
+        assert url.query["track"] == "Song"
+
+    @pytest.mark.asyncio
+    async def test_track_not_found_raises(self):
+        with aioresponses() as mocked:
+            mocked.get(URL_PATTERN, payload={"error": 6, "message": "Track not found"})
+            async with aiohttp.ClientSession() as session:
+                with pytest.raises(LastFmError):
+                    await fetch_user_track_playcount(session, "testuser", "Artist", "Song")
