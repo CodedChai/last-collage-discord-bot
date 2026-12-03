@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 import aiohttp
 
 from cogs.collage_cog import CollageCog
-from cogs.rewind_cog import RewindCog, test_guild_id
+from cogs.rewind_cog import RewindCog
 from cogs.scheduled_collage_cog import ScheduledCollageCog
 from cogs.test_commands_cog import TestCommandsCog
 from cogs.unsubscribe_cog import UnsubscribeCog
@@ -48,19 +48,13 @@ class Bot(commands.Bot):
         await self.add_cog(TestCommandsCog(self))
         await self.add_cog(UnsubscribeCog(self))
         await self.add_cog(ViewCollageCog(self))
-        rewind_guild = test_guild_id()
-        if rewind_guild:
-            # Owner-only preview; registered only in the test server, never globally.
-            await self.add_cog(RewindCog(self), guild=discord.Object(id=rewind_guild))
+        await self.add_cog(RewindCog(self))
         synced = await self.tree.sync()
         logger.info(f"Synced {len(synced)} global command(s)")
         guild_ids = await get_scheduled_guild_ids()
         for guild_id in guild_ids:
             guild_synced = await self.tree.sync(guild=discord.Object(id=guild_id))
             logger.info(f"Synced {len(guild_synced)} command(s) to guild {guild_id}")
-        if rewind_guild and rewind_guild not in guild_ids:
-            guild_synced = await self.tree.sync(guild=discord.Object(id=rewind_guild))
-            logger.info(f"Synced {len(guild_synced)} command(s) to Rewind test guild {rewind_guild}")
 
     async def on_ready(self):
         ACTIVE_GUILDS.set(len(self.guilds))

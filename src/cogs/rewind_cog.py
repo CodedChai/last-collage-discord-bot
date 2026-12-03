@@ -1,22 +1,19 @@
-"""Rewind preview: an owner-only command, registered only in the test server.
+"""Rewind preview: /test-rewind, which only the bot owner can run.
 
-There is no scheduled post yet. The command builds a group's Rewind from the
-database and shows it only to the person who ran it (or, if asked, posts it in
-the channel the command was run in). It never sends anything to the group's
-own server.
+There is no scheduled post yet. The command builds the chosen group's Rewind
+from the database and shows it only to the person who ran it (or, if asked,
+posts it in the channel the command was run in). It never sends anything to
+the chosen group's channel.
 """
 
 import asyncio
 import datetime
 import io
 import logging
-import os
-from typing import Optional
 
 import discord
 from discord import app_commands
 from discord.ext import commands
-from dotenv import load_dotenv
 
 from formatters.rewind_formatter import caption, intro_text
 from services.db_service import get_all_weekly_schedules
@@ -25,14 +22,7 @@ from services.rewind_service import Member, build_rewind
 from services.weekly_collage_service import fetch_member_safe, get_display_name
 from utils.rewind_cards import download_images, image_urls, render_cards
 
-load_dotenv()
-
 logger = logging.getLogger("lastfm_collage_bot.rewind_cog")
-
-
-def test_guild_id() -> Optional[int]:
-    value = os.getenv("REWIND_TEST_GUILD_ID", "").strip()
-    return int(value) if value.isdigit() else None
 
 
 # Seconds between cards when posting in the channel.
@@ -73,20 +63,17 @@ class RewindCog(commands.Cog):
                 choices.append(app_commands.Choice(name=label[:100], value=f"{guild_id}:{channel_id}"))
         return choices[:25]
 
-    @app_commands.command(name="rewind-preview", description="[OWNER] Preview a group's Rewind. Only you see it.")
+    @app_commands.command(name="test-rewind", description="[OWNER] Preview a group's Rewind. Only you see it.")
     @app_commands.describe(
         group="Which weekly-collage group to build it for",
         post_here="Post the cards in this channel, one per message, instead of only to you",
     )
     @app_commands.default_permissions(administrator=True)
     @app_commands.guild_only()
-    @track_command("rewind_preview")
+    @track_command("test_rewind")
     async def rewind_preview(self, interaction: discord.Interaction, group: str, post_here: bool = False):
         if not await self.bot.is_owner(interaction.user):
             await interaction.response.send_message("Only the bot owner can run this.", ephemeral=True)
-            return
-        if interaction.guild_id != test_guild_id():
-            await interaction.response.send_message("This only runs in the test server.", ephemeral=True)
             return
         try:
             guild_id, channel_id = (int(x) for x in group.split(":"))
