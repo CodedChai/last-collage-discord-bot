@@ -23,6 +23,10 @@ MIN_OVERLAP_TO_SHOW = 0.01
 MAX_HIGHLIGHTS = 3
 MIN_ANTHEM_LISTENERS = 3
 
+# Plays each person needs for a song to count toward Group Favorite Tracks.
+# One play is enough: the list ranks by how many people played it, then plays.
+MIN_FAVORITE_TRACK_PLAYS = 1
+
 # Plays the giver needs before a track can be suggested to their in-sync partner.
 MIN_SUGGESTION_PLAYS = 2
 
@@ -300,6 +304,36 @@ def _rank_by_listeners(
     )
 
 
+def _pair_artists(
+    pair: Optional[PairOverlap], users: list[UserListeningData]
+) -> set[str]:
+    """Artists both people in the most in-sync pair played this week."""
+    if pair is None:
+        return set()
+    by_name = {u.display_name: u for u in users}
+    a, b = by_name.get(pair.user_a), by_name.get(pair.user_b)
+    if a is None or b is None:
+        return set()
+    return {x.lower() for x in a.artist_plays} & {x.lower() for x in b.artist_plays}
+
+
+def _rank_tracks(
+    track_users: dict[str, list[str]],
+    track_plays: dict[str, int],
+    pair_artists: set[str],
+) -> list[tuple[str, list[str]]]:
+    """Shared songs: most listeners first, then combined plays, then the in-sync pair's artists."""
+
+    def by_pair_artist(name: str) -> bool:
+        artist = name.split(" - ", 1)[0].lower()
+        return artist not in pair_artists
+
+    return sorted(
+        [(name, users) for name, users in track_users.items() if len(users) >= 2],
+        key=lambda x: (-len(x[1]), -track_plays.get(x[0], 0), by_pair_artist(x[0])),
+    )
+
+
 def compute_group_summary(users: list[UserListeningData]) -> GroupSummary:
     if not users:
         return GroupSummary(
@@ -357,7 +391,7 @@ def compute_group_summary(users: list[UserListeningData]) -> GroupSummary:
             track_listeners_any[track_tuple] += 1
             if track_tuple not in gem_candidates:
                 gem_candidates[track_tuple] = (u.display_name, playcount)
-            if playcount >= MIN_NAMED_PLAYS["track"]:
+            if playcount >= MIN_FAVORITE_TRACK_PLAYS:
                 track_name = f"{track_tuple[0]} - {track_tuple[1]}"
                 track_users[track_name].append(u.display_name)
                 track_plays[track_name] += playcount
@@ -374,7 +408,7 @@ def compute_group_summary(users: list[UserListeningData]) -> GroupSummary:
         biggest_outlier=outlier_detail,
         popular_artists=_rank_by_listeners(artist_users, artist_plays),
         popular_albums=_rank_by_listeners(album_users, album_plays),
-        popular_tracks=_rank_by_listeners(track_users, track_plays),
+        popular_tracks=_rank_tracks(track_users, track_plays, _pair_artists(best_overlap, users)),
         hidden_gem=hidden_gem,
         user_count=len(users),
         group_anthem=find_group_anthem(users),

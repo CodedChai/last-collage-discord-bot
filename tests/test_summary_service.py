@@ -611,12 +611,25 @@ class TestOverlapRules:
         text = format_summary_text(compute_group_summary([a, b, c]))
         assert "True musical rebel!" in text
 
-    def test_favorite_tracks_skip_one_play_listeners(self):
-        a = _make_user("A", artists=[], tracks={("S", "T"): 5})
-        b = _make_user("B", artists=[], tracks={("S", "T"): 4})
-        c = _make_user("C", artists=[], tracks={("S", "T"): 1})
-        summary = compute_group_summary([a, b, c])
+    def test_favorite_tracks_count_single_plays(self):
+        a = _make_user("A", artists=[], tracks={("S", "T"): 3})
+        b = _make_user("B", artists=[], tracks={("S", "T"): 1})
+        summary = compute_group_summary([a, b])
         assert summary.popular_tracks == [("S - T", ["A", "B"])]
+
+    def test_favorite_tracks_rank_people_then_plays(self):
+        a = _make_user("A", artists=[], tracks={("X", "Four"): 1, ("Y", "Loud"): 10, ("Z", "Small"): 1})
+        b = _make_user("B", artists=[], tracks={("X", "Four"): 1, ("Y", "Loud"): 10, ("Z", "Small"): 1})
+        c = _make_user("C", artists=[], tracks={("X", "Four"): 1})
+        d = _make_user("D", artists=[], tracks={("X", "Four"): 1})
+        summary = compute_group_summary([a, b, c, d])
+        assert [n for n, _ in summary.popular_tracks] == ["X - Four", "Y - Loud", "Z - Small"]
+
+    def test_favorite_tracks_tie_break_on_in_sync_pair_artists(self):
+        a = _make_user("A", artists=["Pair"], tracks={("Other", "O"): 1, ("Pair", "P"): 1})
+        b = _make_user("B", artists=["Pair"], tracks={("Other", "O"): 1, ("Pair", "P"): 1})
+        summary = compute_group_summary([a, b])
+        assert [n for n, _ in summary.popular_tracks] == ["Pair - P", "Other - O"]
 
     def test_favorites_rank_by_people_then_plays(self):
         a = _make_user("A", artists=["Small", "Big"], artist_plays={"Small": 3, "Big": 50})
