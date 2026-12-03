@@ -39,7 +39,12 @@ class Bot(commands.Bot):
         await init_db()
         await init_cache()
         self.session = aiohttp.ClientSession(
-            headers={"User-Agent": "LastFmCollageDiscordBot/1.0"},
+            # Pin Accept-Encoding: newer aiohttp also advertises zstd, which
+            # Last.fm's API started answering with HTTP 403.
+            headers={
+                "User-Agent": "LastFmCollageDiscordBot/1.0",
+                "Accept-Encoding": "gzip, deflate",
+            },
             timeout=aiohttp.ClientTimeout(total=30, connect=10),
         )
         await self.add_cog(CollageCog(self))

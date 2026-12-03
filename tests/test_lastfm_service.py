@@ -207,3 +207,43 @@ class TestFetchTopArtists:
             async with aiohttp.ClientSession() as session:
                 with pytest.raises(RetryableLastFmError):
                     await fetch_top_artists(session, "testuser", "7day")
+
+
+# --- non-200 responses ---
+
+
+class TestNon200Responses:
+    @pytest.mark.asyncio
+    async def test_403_with_lastfm_error_body_raises_without_retry(self):
+        with aioresponses() as mocked:
+            mocked.get(
+                URL_PATTERN,
+                status=403,
+                payload={"error": 10, "message": "Invalid API key"},
+            )
+            async with aiohttp.ClientSession() as session:
+                with pytest.raises(LastFmError) as exc_info:
+                    await fetch_top_albums(session, "testuser", "7day")
+        assert exc_info.value.code == 10
+
+    @pytest.mark.asyncio
+    async def test_403_without_error_body_raises_without_retry(self):
+        with aioresponses() as mocked:
+            mocked.get(URL_PATTERN, status=403, body="<html>Forbidden</html>")
+            async with aiohttp.ClientSession() as session:
+                with pytest.raises(LastFmError) as exc_info:
+                    await fetch_top_albums(session, "testuser", "7day")
+        assert exc_info.value.code == 403
+
+    @pytest.mark.asyncio
+    async def test_rate_limit_error_is_retried(self):
+        with aioresponses() as mocked:
+            mocked.get(
+                URL_PATTERN,
+                status=429,
+                payload={"error": 29, "message": "Rate limit exceeded"},
+            )
+            mocked.get(URL_PATTERN, payload=VALID_TOP_TRACKS_RESPONSE)
+            async with aiohttp.ClientSession() as session:
+                result = await fetch_top_tracks(session, "testuser", "7day")
+        assert isinstance(result, TopTracksModel)
