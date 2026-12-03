@@ -1,6 +1,42 @@
 from urllib.parse import quote_plus
 
-from services.summary_service import GroupSummary
+from services.summary_service import GroupAnthem, GroupSummary, MatchHighlight
+
+
+def _youtube_url(query: str) -> str:
+    return f"https://www.youtube.com/results?search_query={quote_plus(query)}"
+
+
+def _highlight_label(h: MatchHighlight) -> str:
+    if h.kind == "album":
+        return f"*{h.name}* by {h.artist}"
+    if h.kind == "track":
+        return f"\"{h.name}\" by {h.artist}"
+    return h.artist
+
+
+def _format_highlights(highlights: list[MatchHighlight]) -> str:
+    parts = []
+    for i, h in enumerate(highlights):
+        suffix = " plays" if i == 0 else ""
+        parts.append(f"{_highlight_label(h)} ({h.plays_a} & {h.plays_b}{suffix})")
+    if len(parts) == 1:
+        return parts[0]
+    return ", ".join(parts[:-1]) + f" and {parts[-1]}"
+
+
+def _format_anthem(anthem: GroupAnthem) -> str:
+    if anthem.kind == "track":
+        url = _youtube_url(f"{anthem.artist} {anthem.name}")
+        subject = f"**[{anthem.name}](<{url}>)** by {anthem.artist}"
+    elif anthem.kind == "album":
+        subject = f"**{anthem.name}** by {anthem.artist}"
+    else:
+        subject = f"**{anthem.artist}**"
+    return (
+        f"🔥 {len(anthem.listeners)} people had {subject} on rotation this week "
+        f"({anthem.total_plays} plays combined)!"
+    )
 
 
 def format_summary_text(summary: GroupSummary) -> str:
@@ -8,31 +44,27 @@ def format_summary_text(summary: GroupSummary) -> str:
 
     lines.append("**Weekly Group Summary**\n")
 
+    if summary.group_anthem:
+        lines.append(_format_anthem(summary.group_anthem))
+
     if summary.most_overlapping:
         o = summary.most_overlapping
-        parts = []
-        if o.shared_artists:
-            parts.append(f"{len(o.shared_artists)} artist{'s' if len(o.shared_artists) != 1 else ''}")
-        if o.shared_albums:
-            parts.append(f"{len(o.shared_albums)} album{'s' if len(o.shared_albums) != 1 else ''}")
-        if o.shared_tracks:
-            parts.append(f"{len(o.shared_tracks)} track{'s' if len(o.shared_tracks) != 1 else ''}")
-        shared_detail = ", ".join(parts)
-        lines.append(
-            f"🎵 **{o.user_a}** and **{o.user_b}** have the most in common "
-            f"({shared_detail})!"
-        )
+        line = f"🎵 **{o.user_a}** and **{o.user_b}** are {o.percent}% in sync!"
+        if o.highlights:
+            line += f" Mostly {_format_highlights(o.highlights)}."
+        lines.append(line)
     else:
         lines.append("🎵 Everyone has pretty unique taste — no overlap found!")
 
     if summary.biggest_outlier:
         outlier = summary.biggest_outlier
-        if outlier.overlap_score == 0:
+        percent = outlier.average_overlap * 100
+        if outlier.average_overlap <= 0:
             detail = "Zero overlap with anyone. True musical rebel!"
-        elif outlier.overlap_score == 1:
-            detail = "Just 1 overlap with the rest of the crew!"
+        elif percent < 1:
+            detail = "Less than 1% in sync with the crew on average!"
         else:
-            detail = f"Just {outlier.overlap_score} overlaps with the rest of the crew!"
+            detail = f"Only {round(percent)}% in sync with the crew on average!"
         lines.append(f"🦄 **{outlier.name}** marches to their own beat! {detail}")
 
     if summary.popular_artists:

@@ -92,6 +92,15 @@ class TestFetchTopTracks:
         assert result.tracks[0].playcount == 10
 
     @pytest.mark.asyncio
+    async def test_requests_200_tracks(self):
+        with aioresponses() as mocked:
+            mocked.get(URL_PATTERN, payload=VALID_TOP_TRACKS_RESPONSE)
+            async with aiohttp.ClientSession() as session:
+                await fetch_top_tracks(session, "testuser", "7day")
+            (_, url), _ = next(iter(mocked.requests.items()))
+        assert url.query["limit"] == "200"
+
+    @pytest.mark.asyncio
     async def test_api_error_raises(self):
         with aioresponses() as mocked:
             mocked.get(URL_PATTERN, payload={"error": 6, "message": "User not found"})

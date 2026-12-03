@@ -30,6 +30,9 @@ logger = logging.getLogger("lastfm_collage_bot.lastfm_service")
 
 BASE_URL = "http://ws.audioscrobbler.com/2.0/"
 
+# Artists and tracks feed overlap scoring, so fetch deeper than Last.fm's default of 50.
+OVERLAP_FETCH_LIMIT = 200
+
 DEFAULT_PARAMS = {
     "api_key": os.getenv("LAST_FM_API_KEY"),
     "format": "json",
@@ -100,6 +103,7 @@ async def _fetch_lastfm(
     username: str,
     period: str,
     model_cls: type[BaseModel],
+    limit: int | None = None,
 ) -> BaseModel | None:
     params = {
         **DEFAULT_PARAMS,
@@ -107,6 +111,8 @@ async def _fetch_lastfm(
         "user": username,
         "period": period,
     }
+    if limit is not None:
+        params["limit"] = limit
     start = time.perf_counter()
     status = "error"
     try:
@@ -148,10 +154,13 @@ async def _fetch_lastfm(
 
 
 async def fetch_top_tracks(
-    session: aiohttp.ClientSession, username: str, period: str = "7day"
+    session: aiohttp.ClientSession,
+    username: str,
+    period: str = "7day",
+    limit: int = OVERLAP_FETCH_LIMIT,
 ) -> TopTracksModel | None:
     return await _fetch_lastfm(
-        session, "user.getTopTracks", username, period, TopTracksModel
+        session, "user.getTopTracks", username, period, TopTracksModel, limit
     )
 
 
@@ -164,8 +173,11 @@ async def fetch_top_albums(
 
 
 async def fetch_top_artists(
-    session: aiohttp.ClientSession, username: str, period: str = "7day"
+    session: aiohttp.ClientSession,
+    username: str,
+    period: str = "7day",
+    limit: int = OVERLAP_FETCH_LIMIT,
 ) -> TopArtistsModel | None:
     return await _fetch_lastfm(
-        session, "user.getTopArtists", username, period, TopArtistsModel
+        session, "user.getTopArtists", username, period, TopArtistsModel, limit
     )

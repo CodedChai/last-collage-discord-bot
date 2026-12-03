@@ -1,5 +1,5 @@
-from collections import Counter
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Optional
 
@@ -10,6 +10,22 @@ from utils.collage_utils import (
     sort_with_artist_tiebreak,
 )
 
+# How much each level counts toward a pair's overlap score.
+ARTIST_WEIGHT = 0.60
+ALBUM_WEIGHT = 0.25
+TRACK_WEIGHT = 0.15
+
+# Plays each person needs before an item can be named as a match.
+MIN_NAMED_PLAYS = {"artist": 3, "album": 3, "track": 2}
+
+# A pair needs at least this much overlap to be crowned "most in common".
+MIN_OVERLAP_TO_SHOW = 0.01
+MAX_HIGHLIGHTS = 3
+MIN_ANTHEM_LISTENERS = 3
+
+# At an equal head count, the more specific item wins the group anthem.
+_SPECIFICITY = {"track": 2, "album": 1, "artist": 0}
+
 
 @dataclass
 class UserListeningData:
@@ -17,27 +33,45 @@ class UserListeningData:
     artists: set[str]
     albums: set[tuple[str, str]]
     tracks: dict[tuple[str, str], int]
+    artist_plays: dict[str, int] = field(default_factory=dict)
+    album_plays: dict[tuple[str, str], int] = field(default_factory=dict)
+
+
+@dataclass
+class MatchHighlight:
+    kind: str  # "artist", "album" or "track"
+    artist: str
+    name: str
+    plays_a: int
+    plays_b: int
+    contribution: float
 
 
 @dataclass
 class PairOverlap:
     user_a: str
     user_b: str
-    shared_artists: set[str]
-    shared_albums: set[tuple[str, str]]
-    shared_tracks: set[tuple[str, str]]
+    score: float
+    highlights: list[MatchHighlight]
 
     @property
-    def total_shared(self) -> int:
-        return (
-            len(self.shared_artists) + len(self.shared_albums) + len(self.shared_tracks)
-        )
+    def percent(self) -> int:
+        return round(self.score * 100)
 
 
 @dataclass
 class OutlierDetail:
     name: str
-    overlap_score: int
+    average_overlap: float
+
+
+@dataclass
+class GroupAnthem:
+    kind: str  # "artist", "album" or "track"
+    artist: str
+    name: str
+    listeners: list[str]
+    total_plays: int
 
 
 @dataclass
@@ -49,6 +83,7 @@ class GroupSummary:
     popular_tracks: list[tuple[str, list[str]]]
     hidden_gem: Optional[tuple[str, str, int]]
     user_count: int
+    group_anthem: Optional[GroupAnthem] = None
 
 
 def get_collage_albums(
@@ -71,10 +106,6 @@ def extract_listening_data(
     top_artists: Optional[TopArtistsModel] = None,
     collage_albums: Optional[list[AlbumModel]] = None,
 ) -> UserListeningData:
-    albums: set[tuple[str, str]] = set()
-    artists: set[str] = set()
-    tracks: dict[tuple[str, str], int] = {}
-
     if collage_albums is None:
         collage_albums = get_collage_albums(top_albums, top_artists)
 
@@ -84,24 +115,138 @@ def extract_listening_data(
     if top_artists:
         artists |= {a.name for a in top_artists.artists if a.playcount >= 3}
 
+    tracks: dict[tuple[str, str], int] = {}
     if top_tracks:
         tracks = {(t.artist, t.name): t.playcount for t in top_tracks.tracks}
+
+    artist_plays: dict[str, int] = {}
+    if top_artists:
+        artist_plays = {a.name: a.playcount for a in top_artists.artists}
+
+    album_plays: dict[tuple[str, str], int] = {}
+    if top_albums:
+        album_plays = {(a.artist, a.name): a.playcount for a in top_albums.albums}
 
     return UserListeningData(
         display_name=display_name,
         artists=artists,
         albums=albums,
         tracks=tracks,
+        artist_plays=artist_plays,
+        album_plays=album_plays,
     )
 
 
+def _shares(plays: dict) -> dict:
+    total = sum(p for p in plays.values() if p > 0)
+    if total == 0:
+        return {}
+    return {k: p / total for k, p in plays.items() if p > 0}
+
+
+def _level_plays(user: UserListeningData) -> dict[str, dict]:
+    return {
+        "artist": user.artist_plays,
+        "album": user.album_plays,
+        "track": user.tracks,
+    }
+
+
+def _item_artist_and_name(kind: str, key) -> tuple[str, str]:
+    if kind == "artist":
+        return key, key
+    return key[0], key[1]
+
+
 def compute_pair_overlap(a: UserListeningData, b: UserListeningData) -> PairOverlap:
+    """Weighted overlap: for each shared item, the smaller of the two play shares."""
+    level_weights = {
+        "artist": ARTIST_WEIGHT,
+        "album": ALBUM_WEIGHT,
+        "track": TRACK_WEIGHT,
+    }
+    a_levels = _level_plays(a)
+    b_levels = _level_plays(b)
+
+    score = 0.0
+    candidates: list[MatchHighlight] = []
+    for kind, weight in level_weights.items():
+        a_plays, b_plays = a_levels[kind], b_levels[kind]
+        a_shares, b_shares = _shares(a_plays), _shares(b_plays)
+        for key in a_shares.keys() & b_shares.keys():
+            contribution = weight * min(a_shares[key], b_shares[key])
+            score += contribution
+            floor = MIN_NAMED_PLAYS[kind]
+            if a_plays[key] >= floor and b_plays[key] >= floor:
+                artist, name = _item_artist_and_name(kind, key)
+                candidates.append(
+                    MatchHighlight(
+                        kind=kind,
+                        artist=artist,
+                        name=name,
+                        plays_a=a_plays[key],
+                        plays_b=b_plays[key],
+                        contribution=contribution,
+                    )
+                )
+
+    # Highest contribution first, one highlight per artist.
+    candidates.sort(
+        key=lambda h: (-h.contribution, -_SPECIFICITY[h.kind], h.artist.lower(), h.name.lower())
+    )
+    highlights: list[MatchHighlight] = []
+    seen_artists: set[str] = set()
+    for h in candidates:
+        if h.artist.lower() in seen_artists:
+            continue
+        seen_artists.add(h.artist.lower())
+        highlights.append(h)
+        if len(highlights) == MAX_HIGHLIGHTS:
+            break
+
     return PairOverlap(
         user_a=a.display_name,
         user_b=b.display_name,
-        shared_artists=a.artists & b.artists,
-        shared_albums=a.albums & b.albums,
-        shared_tracks=set(a.tracks.keys()) & set(b.tracks.keys()),
+        score=score,
+        highlights=highlights,
+    )
+
+
+def find_group_anthem(users: list[UserListeningData]) -> Optional[GroupAnthem]:
+    """The item the most people played enough to count, if 3 or more did."""
+    best: Optional[GroupAnthem] = None
+    best_key = None
+    for kind, floor in MIN_NAMED_PLAYS.items():
+        listeners: dict = defaultdict(list)
+        plays: dict = defaultdict(int)
+        for u in users:
+            for key, count in _level_plays(u)[kind].items():
+                if count >= floor:
+                    listeners[key].append(u.display_name)
+                    plays[key] += count
+        for key, names in listeners.items():
+            if len(names) < MIN_ANTHEM_LISTENERS:
+                continue
+            rank = (len(names), _SPECIFICITY[kind], plays[key])
+            if best_key is None or rank > best_key:
+                artist, name = _item_artist_and_name(kind, key)
+                best_key = rank
+                best = GroupAnthem(
+                    kind=kind,
+                    artist=artist,
+                    name=name,
+                    listeners=names,
+                    total_plays=plays[key],
+                )
+    return best
+
+
+def _rank_by_listeners(
+    item_users: dict[str, list[str]], item_plays: dict[str, int]
+) -> list[tuple[str, list[str]]]:
+    return sorted(
+        [(name, users) for name, users in item_users.items() if len(users) >= 2],
+        key=lambda x: (-len(x[1]), -item_plays.get(x[0], 0)),
     )
 
 
@@ -118,92 +263,69 @@ def compute_group_summary(users: list[UserListeningData]) -> GroupSummary:
         )
 
     best_overlap: Optional[PairOverlap] = None
-    overlap_scores: dict[str, int] = {u.display_name: 0 for u in users}
+    overlap_totals: dict[str, float] = {u.display_name: 0.0 for u in users}
 
     for a, b in combinations(users, 2):
         overlap = compute_pair_overlap(a, b)
-        if overlap.total_shared > 0:
-            overlap_scores[a.display_name] += overlap.total_shared
-            overlap_scores[b.display_name] += overlap.total_shared
-            if best_overlap is None or overlap.total_shared > best_overlap.total_shared:
-                best_overlap = overlap
+        overlap_totals[a.display_name] += overlap.score
+        overlap_totals[b.display_name] += overlap.score
+        if not overlap.highlights or overlap.score < MIN_OVERLAP_TO_SHOW:
+            continue
+        if best_overlap is None or overlap.score > best_overlap.score:
+            best_overlap = overlap
 
     outlier_detail: Optional[OutlierDetail] = None
-    if len(users) >= 2:
-        outlier_name = min(overlap_scores, key=lambda k: overlap_scores[k])
-        if not all(v == overlap_scores[outlier_name] for v in overlap_scores.values()):
-            outlier_detail = OutlierDetail(
-                name=outlier_name,
-                overlap_score=overlap_scores[outlier_name],
-            )
+    if len(users) >= 3:
+        averages = {
+            name: total / (len(users) - 1) for name, total in overlap_totals.items()
+        }
+        ranked = sorted(averages.items(), key=lambda kv: kv[1])
+        lowest_name, lowest = ranked[0]
+        if ranked[1][1] - lowest > 1e-9:
+            outlier_detail = OutlierDetail(name=lowest_name, average_overlap=lowest)
 
-    artist_users: dict[str, list[str]] = {}
-    album_users: dict[str, list[str]] = {}
-    track_users: dict[str, list[str]] = {}
-    track_plays: dict[tuple[str, str], tuple[str, int]] = {}
+    artist_users: dict[str, list[str]] = defaultdict(list)
+    artist_plays: dict[str, int] = defaultdict(int)
+    album_users: dict[str, list[str]] = defaultdict(list)
+    album_plays: dict[str, int] = defaultdict(int)
+    track_users: dict[str, list[str]] = defaultdict(list)
+    track_plays: dict[str, int] = defaultdict(int)
+    track_listeners_any: dict[tuple[str, str], int] = defaultdict(int)
+    gem_candidates: dict[tuple[str, str], tuple[str, int]] = {}
 
     for u in users:
-        for a in u.artists:
-            if a not in artist_users:
-                artist_users[a] = []
-            artist_users[a].append(u.display_name)
+        for artist in u.artists:
+            artist_users[artist].append(u.display_name)
+            artist_plays[artist] += u.artist_plays.get(artist, 0)
 
-        for a in u.albums:
-            album_name = f"{a[0]} - {a[1]}"
-            if album_name not in album_users:
-                album_users[album_name] = []
+        for album in u.albums:
+            album_name = f"{album[0]} - {album[1]}"
             album_users[album_name].append(u.display_name)
+            album_plays[album_name] += u.album_plays.get(album, 0)
 
         for track_tuple, playcount in u.tracks.items():
-            track_name = f"{track_tuple[0]} - {track_tuple[1]}"
-            if track_name not in track_users:
-                track_users[track_name] = []
-            track_users[track_name].append(u.display_name)
-
-            if track_tuple not in track_plays:
-                track_plays[track_tuple] = (u.display_name, playcount)
-
-    popular_artists = sorted(
-        [
-            (name, user_list)
-            for name, user_list in artist_users.items()
-            if len(user_list) >= 2
-        ],
-        key=lambda x: len(x[1]),
-        reverse=True,
-    )
-    popular_albums = sorted(
-        [
-            (name, user_list)
-            for name, user_list in album_users.items()
-            if len(user_list) >= 2
-        ],
-        key=lambda x: len(x[1]),
-        reverse=True,
-    )
-    popular_tracks = sorted(
-        [
-            (name, user_list)
-            for name, user_list in track_users.items()
-            if len(user_list) >= 2
-        ],
-        key=lambda x: len(x[1]),
-        reverse=True,
-    )
+            track_listeners_any[track_tuple] += 1
+            if track_tuple not in gem_candidates:
+                gem_candidates[track_tuple] = (u.display_name, playcount)
+            if playcount >= MIN_NAMED_PLAYS["track"]:
+                track_name = f"{track_tuple[0]} - {track_tuple[1]}"
+                track_users[track_name].append(u.display_name)
+                track_plays[track_name] += playcount
 
     hidden_gem: Optional[tuple[str, str, int]] = None
-    for track_tuple, (user, playcount) in track_plays.items():
-        track_name = f"{track_tuple[0]} - {track_tuple[1]}"
-        if len(track_users.get(track_name, [])) == 1 and playcount > 10:
+    for track_tuple, (user, playcount) in gem_candidates.items():
+        if track_listeners_any[track_tuple] == 1 and playcount > 10:
             if hidden_gem is None or playcount > hidden_gem[2]:
+                track_name = f"{track_tuple[0]} - {track_tuple[1]}"
                 hidden_gem = (user, track_name, playcount)
 
     return GroupSummary(
         most_overlapping=best_overlap,
         biggest_outlier=outlier_detail,
-        popular_artists=popular_artists,
-        popular_albums=popular_albums,
-        popular_tracks=popular_tracks,
+        popular_artists=_rank_by_listeners(artist_users, artist_plays),
+        popular_albums=_rank_by_listeners(album_users, album_plays),
+        popular_tracks=_rank_by_listeners(track_users, track_plays),
         hidden_gem=hidden_gem,
         user_count=len(users),
+        group_anthem=find_group_anthem(users),
     )
