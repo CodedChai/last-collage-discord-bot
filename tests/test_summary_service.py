@@ -23,12 +23,15 @@ from services.summary_service import (
 from formatters.summary_formatter import format_summary_text
 
 
-def _make_user(name, artists=None, albums=None, tracks=None):
+def _make_user(
+    name, artists=None, albums=None, tracks=None, artist_plays=None, album_plays=None
+):
     """
     Helper to create UserListeningData.
     artists are derived from albums if not provided explicitly.
     tracks should be a dict mapping (artist, track) tuples to playcounts,
     or a list of tuples which will be converted to dict with playcount=1.
+    artist_plays / album_plays default to 5 plays for every listed artist / album.
     """
     if tracks is None:
         tracks_dict = {}
@@ -43,11 +46,18 @@ def _make_user(name, artists=None, albums=None, tracks=None):
     else:
         artist_set = {a for a, _ in album_set}
 
+    if artist_plays is None:
+        artist_plays = {a: 5 for a in artist_set}
+    if album_plays is None:
+        album_plays = {a: 5 for a in album_set}
+
     return UserListeningData(
         display_name=name,
         artists=artist_set,
         albums=album_set,
         tracks=tracks_dict,
+        artist_plays=artist_plays,
+        album_plays=album_plays,
     )
 
 
@@ -184,31 +194,135 @@ class TestExtractListeningData:
 
 
 class TestComputePairOverlap:
-    def test_full_overlap(self):
+    def test_identical_listening_is_full_overlap(self):
         a = _make_user(
-            "A", artists=["X", "Y"], albums=[("X", "Album1")], tracks=[("X", "Song1")]
+            "A", artists=["X", "Y"], albums=[("X", "Album1")], tracks={("X", "Song1"): 4}
         )
         b = _make_user(
-            "B", artists=["X", "Y"], albums=[("X", "Album1")], tracks=[("X", "Song1")]
+            "B", artists=["X", "Y"], albums=[("X", "Album1")], tracks={("X", "Song1"): 4}
         )
         overlap = compute_pair_overlap(a, b)
-        assert overlap.shared_artists == {"X", "Y"}
-        assert overlap.shared_albums == {("X", "Album1")}
-        assert overlap.shared_tracks == {("X", "Song1")}
-        assert overlap.total_shared == 4
+        assert overlap.score == pytest.approx(1.0)
+        assert overlap.percent == 100
 
     def test_no_overlap(self):
         a = _make_user("A", artists=["X"])
         b = _make_user("B", artists=["Y"])
         overlap = compute_pair_overlap(a, b)
-        assert overlap.total_shared == 0
+        assert overlap.score == 0
+        assert overlap.highlights == []
 
-    def test_partial_overlap(self):
-        a = _make_user("A", artists=["X", "Y", "Z"])
-        b = _make_user("B", artists=["Y", "Z", "W"])
+    def test_worked_example_from_rules_doc(self):
+        """Alice and Bob from the rules doc land at 35%."""
+        alice = _make_user(
+            "Alice",
+            artists=["Radiohead", "Bjork", "Taylor Swift", "Portishead"],
+            artist_plays={"Radiohead": 40, "Bjork": 30, "Taylor Swift": 20, "Portishead": 10},
+            albums=[("Radiohead", "In Rainbows")],
+            album_plays={("Radiohead", "In Rainbows"): 25, ("Other", "Album"): 55},
+            tracks={
+                ("Radiohead", "Reckoner"): 8,
+                ("Taylor Swift", "Shake It Off"): 1,
+                ("Other", "Filler"): 91,
+            },
+        )
+        bob = _make_user(
+            "Bob",
+            artists=["Radiohead", "Taylor Swift", "Tool", "Bjork"],
+            artist_plays={"Radiohead": 50, "Taylor Swift": 100, "Tool": 40, "Bjork": 10},
+            albums=[("Radiohead", "In Rainbows")],
+            album_plays={("Radiohead", "In Rainbows"): 30, ("Else", "Album"): 150},
+            tracks={
+                ("Radiohead", "Reckoner"): 6,
+                ("Taylor Swift", "Shake It Off"): 20,
+                ("Else", "Filler"): 174,
+            },
+        )
+        overlap = compute_pair_overlap(alice, bob)
+        assert overlap.percent == 35
+        names = [h.name for h in overlap.highlights]
+        assert names == ["Radiohead", "Taylor Swift", "Bjork"]
+        assert (overlap.highlights[0].plays_a, overlap.highlights[0].plays_b) == (40, 50)
+        assert "Shake It Off" not in names
+
+    def test_one_play_matches_are_never_named(self):
+        tracks = {("Band", f"Song {i}"): 1 for i in range(12)}
+        a = _make_user("A", artists=[], tracks=tracks)
+        b = _make_user("B", artists=[], tracks=dict(tracks))
         overlap = compute_pair_overlap(a, b)
-        assert overlap.shared_artists == {"Y", "Z"}
-        assert overlap.total_shared == 2
+        assert overlap.score > 0
+        assert overlap.highlights == []
+
+    def test_heavy_listener_compared_by_share_not_count(self):
+        light = _make_user("Light", artists=["X", "Y"], artist_plays={"X": 5, "Y": 5})
+        heavy = _make_user("Heavy", artists=["X", "Y"], artist_plays={"X": 500, "Y": 500})
+        overlap = compute_pair_overlap(light, heavy)
+        assert overlap.score == pytest.approx(0.60)
+
+    def test_one_highlight_per_artist(self):
+        a = _make_user(
+            "A",
+            artists=["X"],
+            artist_plays={"X": 10},
+            albums=[("X", "Album")],
+            album_plays={("X", "Album"): 10},
+            tracks={("X", "Song"): 10},
+        )
+        b = _make_user(
+            "B",
+            artists=["X"],
+            artist_plays={"X": 10},
+            albums=[("X", "Album")],
+            album_plays={("X", "Album"): 10},
+            tracks={("X", "Song"): 10},
+        )
+        overlap = compute_pair_overlap(a, b)
+        assert len(overlap.highlights) == 1
+        assert overlap.highlights[0].kind == "artist"
+
+
+class TestGroupAnthem:
+    def test_track_played_by_five_people(self):
+        users = [
+            _make_user(n, artists=["TWICE"], tracks={("TWICE", "The Feels"): 8})
+            for n in ["A", "B", "C", "D", "E"]
+        ]
+        summary = compute_group_summary(users)
+        anthem = summary.group_anthem
+        assert anthem is not None
+        assert anthem.kind == "track"
+        assert anthem.name == "The Feels"
+        assert len(anthem.listeners) == 5
+        assert anthem.total_plays == 40
+
+    def test_needs_three_people_over_the_floor(self):
+        users = [
+            _make_user("A", artists=[], tracks={("TWICE", "The Feels"): 5}),
+            _make_user("B", artists=[], tracks={("TWICE", "The Feels"): 5}),
+            _make_user("C", artists=[], tracks={("TWICE", "The Feels"): 1}),
+        ]
+        summary = compute_group_summary(users)
+        assert summary.group_anthem is None
+
+    def test_more_people_beats_more_specific(self):
+        users = [
+            _make_user("A", artists=["Big"], tracks={("Song", "S"): 5}),
+            _make_user("B", artists=["Big"], tracks={("Song", "S"): 5}),
+            _make_user("C", artists=["Big"], tracks={("Song", "S"): 5}),
+            _make_user("D", artists=["Big"]),
+        ]
+        summary = compute_group_summary(users)
+        assert summary.group_anthem.kind == "artist"
+        assert summary.group_anthem.name == "Big"
+
+    def test_anthem_shown_in_format(self):
+        users = [
+            _make_user(n, artists=[], tracks={("TWICE", "The Feels"): 8})
+            for n in ["A", "B", "C", "D", "E"]
+        ]
+        text = format_summary_text(compute_group_summary(users))
+        assert "🔥 5 people had **[The Feels]" in text
+        assert "by TWICE on rotation this week (40 plays combined)!" in text
 
 
 class TestComputeGroupSummary:
@@ -224,8 +338,9 @@ class TestComputeGroupSummary:
         b = _make_user("Bob", artists=["Radiohead", "Bjork", "Tool"])
         summary = compute_group_summary([a, b])
         assert summary.most_overlapping is not None
-        assert summary.most_overlapping.total_shared == 2
-        assert "Radiohead" in summary.most_overlapping.shared_artists
+        assert summary.most_overlapping.percent == 40
+        highlight_names = {h.name for h in summary.most_overlapping.highlights}
+        assert highlight_names == {"Radiohead", "Bjork"}
         assert summary.user_count == 2
 
     def test_three_users_outlier(self):
@@ -279,7 +394,8 @@ class TestFormatSummaryText:
         text = format_summary_text(summary)
         assert "Alice" in text
         assert "Bob" in text
-        assert "most in common" in text
+        assert "60% in sync!" in text
+        assert "Mostly Bjork (5 & 5 plays) and Radiohead (5 & 5)." in text
 
     def test_includes_outlier(self):
         a = _make_user("Alice", artists=["X", "Y"])
@@ -382,3 +498,60 @@ class TestHiddenGem:
         user, track, plays = summary.hidden_gem
         assert user == "Alice"
         assert plays == 15
+
+
+class TestOverlapRules:
+    def test_trivial_matches_do_not_win_most_in_common(self):
+        shared = {("Band", f"Song {i}"): 1 for i in range(12)}
+        carol = _make_user("Carol", artists=[], tracks=dict(shared))
+        dan = _make_user("Dan", artists=[], tracks=dict(shared))
+        alice = _make_user("Alice", artists=["Radiohead", "Bjork"])
+        bob = _make_user("Bob", artists=["Radiohead", "Tool"])
+        summary = compute_group_summary([carol, dan, alice, bob])
+        assert summary.most_overlapping.user_a == "Alice"
+        assert summary.most_overlapping.user_b == "Bob"
+
+    def test_only_trivial_matches_means_unique_taste(self):
+        shared = {("Band", f"Song {i}"): 1 for i in range(12)}
+        a = _make_user("A", artists=[], tracks=dict(shared))
+        b = _make_user("B", artists=[], tracks=dict(shared))
+        summary = compute_group_summary([a, b])
+        assert summary.most_overlapping is None
+        assert "unique taste" in format_summary_text(summary)
+
+    def test_outlier_needs_three_people(self):
+        a = _make_user("A", artists=["X"])
+        b = _make_user("B", artists=["Y"])
+        assert compute_group_summary([a, b]).biggest_outlier is None
+
+    def test_outlier_uses_average_percentage(self):
+        a = _make_user("Alice", artists=["X", "Y"])
+        b = _make_user("Bob", artists=["X", "Y"])
+        c = _make_user("Charlie", artists=["X", "Q", "R", "S"])
+        summary = compute_group_summary([a, b, c])
+        assert summary.biggest_outlier.name == "Charlie"
+        # Charlie shares 25% of artists with each, weighted 0.60 => 15%
+        assert summary.biggest_outlier.average_overlap == pytest.approx(0.15)
+        text = format_summary_text(summary)
+        assert "Only 15% in sync with the crew on average!" in text
+
+    def test_zero_overlap_outlier_keeps_rebel_wording(self):
+        a = _make_user("Alice", artists=["X"])
+        b = _make_user("Bob", artists=["X"])
+        c = _make_user("Charlie", artists=["Q"])
+        text = format_summary_text(compute_group_summary([a, b, c]))
+        assert "True musical rebel!" in text
+
+    def test_favorite_tracks_skip_one_play_listeners(self):
+        a = _make_user("A", artists=[], tracks={("S", "T"): 5})
+        b = _make_user("B", artists=[], tracks={("S", "T"): 4})
+        c = _make_user("C", artists=[], tracks={("S", "T"): 1})
+        summary = compute_group_summary([a, b, c])
+        assert summary.popular_tracks == [("S - T", ["A", "B"])]
+
+    def test_favorites_rank_by_people_then_plays(self):
+        a = _make_user("A", artists=["Small", "Big"], artist_plays={"Small": 3, "Big": 50})
+        b = _make_user("B", artists=["Small", "Big"], artist_plays={"Small": 3, "Big": 50})
+        c = _make_user("C", artists=["Small"], artist_plays={"Small": 3})
+        summary = compute_group_summary([a, b, c])
+        assert [name for name, _ in summary.popular_artists] == ["Small", "Big"]
