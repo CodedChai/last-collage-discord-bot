@@ -27,9 +27,10 @@ def _format_highlights(highlights: list[MatchHighlight]) -> str:
 
 
 def _format_suggestion(s: Suggestion) -> str:
+    name = f"{s.artist} - {s.track}"
     url = _youtube_url(f"{s.artist} {s.track}")
     plays = "play" if s.plays == 1 else "plays"
-    return f"{s.receiver}, try [{s.track}](<{url}>) by {s.artist} ({s.giver}: {s.plays} {plays})."
+    return f"🎁 {s.receiver}, try [{name}](<{url}>) ({s.giver}: {s.plays} {plays})"
 
 
 def _format_anthem(anthem: GroupAnthem) -> str:
@@ -138,9 +139,8 @@ def format_summary_text(summary: GroupSummary) -> str:
         line = f"🎵 **{o.user_a}** and **{o.user_b}** are {o.percent}% in sync!"
         if o.highlights:
             line += f" Mostly {_format_highlights(o.highlights)}."
-        if summary.suggestions:
-            line += " 🎁 " + " ".join(_format_suggestion(s) for s in summary.suggestions)
         lines.append(line)
+        lines.extend(_format_suggestion(s) for s in summary.suggestions)
     else:
         lines.append("🎵 Everyone has pretty unique taste — no overlap found!")
 

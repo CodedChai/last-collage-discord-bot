@@ -646,7 +646,7 @@ class TestSuggestionCandidates:
 
 
 class TestFormatSuggestions:
-    def test_gift_line_follows_in_sync_line(self):
+    def test_each_gift_on_its_own_line_after_in_sync(self):
         a = _make_user("Alice", artists=["Radiohead", "Bjork"])
         b = _make_user("Bob", artists=["Radiohead", "Bjork"])
         summary = compute_group_summary([a, b])
@@ -654,13 +654,17 @@ class TestFormatSuggestions:
             Suggestion(receiver="Bob", giver="Alice", artist="Radiohead", track="Reckoner", plays=12),
             Suggestion(receiver="Alice", giver="Bob", artist="Bjork", track="Hyperballad", plays=9),
         ]
-        text = format_summary_text(summary)
-        line = next(l for l in text.split("\n") if "in sync" in l)
-        assert (
-            "🎁 Bob, try [Reckoner](<https://www.youtube.com/results?search_query=Radiohead+Reckoner>)"
-            " by Radiohead (Alice: 12 plays). Alice, try [Hyperballad]"
-        ) in line
-        assert line.endswith("(Bob: 9 plays).")
+        lines = format_summary_text(summary).split("\n")
+        i = next(n for n, l in enumerate(lines) if "in sync" in l)
+        assert "🎁" not in lines[i]
+        assert lines[i + 1] == (
+            "🎁 Bob, try [Radiohead - Reckoner]"
+            "(<https://www.youtube.com/results?search_query=Radiohead+Reckoner>) (Alice: 12 plays)"
+        )
+        assert lines[i + 2] == (
+            "🎁 Alice, try [Bjork - Hyperballad]"
+            "(<https://www.youtube.com/results?search_query=Bjork+Hyperballad>) (Bob: 9 plays)"
+        )
 
     def test_no_gift_without_suggestions(self):
         a = _make_user("Alice", artists=["Radiohead"])
