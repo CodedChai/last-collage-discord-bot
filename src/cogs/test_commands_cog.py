@@ -11,6 +11,7 @@ from services.summary_service import (
     UserListeningData,
     compute_group_summary,
 )
+from services.suggestion_service import add_suggestions
 from formatters.summary_formatter import format_summary_text, split_message
 from services.weekly_collage_service import (
     fetch_user_listening_data,
@@ -105,6 +106,7 @@ class TestCommandsCog(commands.Cog):
                 return
 
             summary = compute_group_summary(user_data_list)
+            await add_suggestions(self.bot.session, summary, user_data_list)
 
             text = format_summary_text(summary)
 

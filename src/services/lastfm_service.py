@@ -181,3 +181,59 @@ async def fetch_top_artists(
     return await _fetch_lastfm(
         session, "user.getTopArtists", username, period, TopArtistsModel, limit
     )
+
+
+@retry(
+    stop=stop_after_attempt(_RETRY_ATTEMPTS),
+    wait=wait_exponential(multiplier=1, min=_RETRY_WAIT_MIN, max=_RETRY_WAIT_MAX),
+    retry=retry_if_exception_type((aiohttp.ClientError, RetryableLastFmError, asyncio.TimeoutError)),
+    before_sleep=before_sleep_log(logger, logging.WARNING),
+    reraise=True,
+)
+async def fetch_user_track_playcount(
+    session: aiohttp.ClientSession, username: str, artist: str, track: str
+) -> int | None:
+    """How many times a user has ever played a track, or None if Last.fm didn't say."""
+    params = {
+        **DEFAULT_PARAMS,
+        "method": "track.getInfo",
+        "username": username,
+        "artist": artist,
+        "track": track,
+        "autocorrect": 0,
+    }
+    start = time.perf_counter()
+    status = "error"
+    try:
+        async with session.get(BASE_URL, params=params) as response:
+            if response.status == 200:
+                data = await response.json()
+                _check_for_errors(data)
+                count = data.get("track", {}).get("userplaycount")
+                status = "success"
+                return int(count) if count is not None else None
+            body = await response.text(errors="replace")
+            error_data = _parse_error_body(body)
+            logger.warning(
+                f"Failed to fetch track.getInfo for {username}: HTTP {response.status} "
+                f"body={body[:300]!r}"
+            )
+            if error_data is not None and error_data["error"] not in RETRYABLE_LASTFM_ERRORS:
+                _check_for_errors(error_data)
+            if response.status in NON_RETRYABLE_STATUSES and error_data is None:
+                raise LastFmError(
+                    response.status,
+                    f"Last.fm rejected the request (HTTP {response.status}).",
+                )
+            raise RetryableLastFmError(response.status, "track.getInfo", username)
+    except (LastFmError, aiohttp.ClientError, RetryableLastFmError, asyncio.TimeoutError):
+        raise
+    except Exception as e:
+        logger.error(
+            f"Unexpected error fetching track.getInfo for {username}: {e}", exc_info=True
+        )
+        return None
+    finally:
+        duration = time.perf_counter() - start
+        LASTFM_REQUEST_LATENCY.record(duration, {"method": "track.getInfo"})
+        LASTFM_REQUEST_COUNT.add(1, {"method": "track.getInfo", "status": status})

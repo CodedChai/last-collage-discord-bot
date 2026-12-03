@@ -20,6 +20,7 @@ from services.summary_service import (
     compute_pair_overlap,
     compute_group_summary,
 )
+from services.summary_service import Suggestion, suggestion_candidates
 from formatters.summary_formatter import (
     DISCORD_MESSAGE_LIMIT,
     format_summary_text,
@@ -623,3 +624,45 @@ class TestOverlapRules:
         c = _make_user("C", artists=["Small"], artist_plays={"Small": 3})
         summary = compute_group_summary([a, b, c])
         assert [name for name, _ in summary.popular_artists] == ["Small", "Big"]
+
+
+class TestSuggestionCandidates:
+    def test_needs_two_plays_and_unplayed_by_receiver(self):
+        giver = _make_user("A", tracks={("X", "Once"): 1, ("X", "Twice"): 2, ("Y", "Both"): 9})
+        receiver = _make_user("B", tracks={("Y", "Both"): 3})
+        picks = suggestion_candidates(giver, receiver)
+        assert [(p.artist, p.track) for p in picks] == [("X", "Twice")]
+
+    def test_shared_artist_first_then_most_played(self):
+        giver = _make_user(
+            "A",
+            artists=["Shared", "Solo"],
+            tracks={("Solo", "Big"): 30, ("Shared", "Small"): 3, ("Shared", "Mid"): 8},
+        )
+        receiver = _make_user("B", artists=["Shared"])
+        picks = suggestion_candidates(giver, receiver)
+        assert [p.track for p in picks] == ["Mid", "Small", "Big"]
+        assert picks[0] == Suggestion(receiver="B", giver="A", artist="Shared", track="Mid", plays=8)
+
+
+class TestFormatSuggestions:
+    def test_gift_line_follows_in_sync_line(self):
+        a = _make_user("Alice", artists=["Radiohead", "Bjork"])
+        b = _make_user("Bob", artists=["Radiohead", "Bjork"])
+        summary = compute_group_summary([a, b])
+        summary.suggestions = [
+            Suggestion(receiver="Bob", giver="Alice", artist="Radiohead", track="Reckoner", plays=12),
+            Suggestion(receiver="Alice", giver="Bob", artist="Bjork", track="Hyperballad", plays=9),
+        ]
+        text = format_summary_text(summary)
+        line = next(l for l in text.split("\n") if "in sync" in l)
+        assert (
+            "🎁 Bob, try [Reckoner](<https://www.youtube.com/results?search_query=Radiohead+Reckoner>)"
+            " by Radiohead (Alice: 12 plays). Alice, try [Hyperballad]"
+        ) in line
+        assert line.endswith("(Bob: 9 plays).")
+
+    def test_no_gift_without_suggestions(self):
+        a = _make_user("Alice", artists=["Radiohead"])
+        b = _make_user("Bob", artists=["Radiohead"])
+        assert "🎁" not in format_summary_text(compute_group_summary([a, b]))

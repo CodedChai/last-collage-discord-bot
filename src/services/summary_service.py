@@ -23,6 +23,9 @@ MIN_OVERLAP_TO_SHOW = 0.01
 MAX_HIGHLIGHTS = 3
 MIN_ANTHEM_LISTENERS = 3
 
+# Plays the giver needs before a track can be suggested to their in-sync partner.
+MIN_SUGGESTION_PLAYS = 2
+
 # At an equal head count, the more specific item wins the group anthem.
 _SPECIFICITY = {"track": 2, "album": 1, "artist": 0}
 
@@ -35,6 +38,18 @@ class UserListeningData:
     tracks: dict[tuple[str, str], int]
     artist_plays: dict[str, int] = field(default_factory=dict)
     album_plays: dict[tuple[str, str], int] = field(default_factory=dict)
+    lastfm_username: str = ""
+
+
+@dataclass
+class Suggestion:
+    """A track the giver played this week that the receiver has never played."""
+
+    receiver: str
+    giver: str
+    artist: str
+    track: str
+    plays: int
 
 
 @dataclass
@@ -84,6 +99,7 @@ class GroupSummary:
     hidden_gem: Optional[tuple[str, str, int]]
     user_count: int
     group_anthem: Optional[GroupAnthem] = None
+    suggestions: list[Suggestion] = field(default_factory=list)
 
 
 def get_collage_albums(
@@ -105,6 +121,7 @@ def extract_listening_data(
     top_tracks: Optional[TopTracksModel],
     top_artists: Optional[TopArtistsModel] = None,
     collage_albums: Optional[list[AlbumModel]] = None,
+    lastfm_username: str = "",
 ) -> UserListeningData:
     if collage_albums is None:
         collage_albums = get_collage_albums(top_albums, top_artists)
@@ -134,6 +151,7 @@ def extract_listening_data(
         tracks=tracks,
         artist_plays=artist_plays,
         album_plays=album_plays,
+        lastfm_username=lastfm_username,
     )
 
 
@@ -210,6 +228,38 @@ def compute_pair_overlap(a: UserListeningData, b: UserListeningData) -> PairOver
         score=score,
         highlights=highlights,
     )
+
+
+def suggestion_candidates(
+    giver: UserListeningData, receiver: UserListeningData
+) -> list[Suggestion]:
+    """Tracks the giver could pass on, best first.
+
+    The giver needs MIN_SUGGESTION_PLAYS this week and the receiver can't have
+    played it this week. Tracks by an artist the pair already shares come
+    first, since they're more likely to land, then the most played.
+    """
+    shared_artists = {a.lower() for a in giver.artist_plays} & {
+        a.lower() for a in receiver.artist_plays
+    }
+    candidates = [
+        (artist, track, plays)
+        for (artist, track), plays in giver.tracks.items()
+        if plays >= MIN_SUGGESTION_PLAYS and (artist, track) not in receiver.tracks
+    ]
+    candidates.sort(
+        key=lambda c: (c[0].lower() not in shared_artists, -c[2], c[0].lower(), c[1].lower())
+    )
+    return [
+        Suggestion(
+            receiver=receiver.display_name,
+            giver=giver.display_name,
+            artist=artist,
+            track=track,
+            plays=plays,
+        )
+        for artist, track, plays in candidates
+    ]
 
 
 def find_group_anthem(users: list[UserListeningData]) -> Optional[GroupAnthem]:
