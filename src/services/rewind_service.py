@@ -32,8 +32,10 @@ MAINSTREAM_TOP_ARTISTS = 20
 DEEPEST_CUT_MIN_PLAYS = 25
 DEEPEST_CUT_ARTISTS_PER_USER = 60
 DEEPEST_CUT_ART_TRIES = 10
-# Plays in one month that count as "into" an artist, for patient zero and trendsetter.
-ADOPT_MONTHLY_PLAYS = 5
+# Plays of an artist this year that count as "into" them, for patient zero and trendsetter.
+# Counted week by week, so the date is the week someone crossed it.
+ADOPT_PLAYS = 5
+WEEK_SECONDS = 7 * 24 * 3600
 # More plays than this last year means the artist wasn't new to that person.
 PRIOR_YEAR_PLAYS = 5
 PATIENT_ZERO_MIN_PEOPLE = 3
@@ -78,6 +80,8 @@ class UserYear:
     names: dict[tuple[str, Key], object] = field(default_factory=dict)
     album_images: dict[tuple[str, str], str] = field(default_factory=dict)
     prior_artists: dict[str, int] = field(default_factory=dict)
+    # Artist plays per week, weeks counted from Jan 1 (see week_start).
+    weekly_artists: list[collections.Counter] = field(default_factory=list)
 
     def year(self, kind: str) -> collections.Counter:
         total = collections.Counter()
@@ -139,8 +143,8 @@ class DeepestCut(Art):
 class PatientZero(Art):
     artist: str
     zero: int
-    month: int
-    followers: list[tuple[int, int]]  # (month, person)
+    week: int
+    followers: list[tuple[int, int]]  # (week, person)
     plays: int
 
 
@@ -212,6 +216,23 @@ class Lookup(Protocol):
 # --- fetching ---
 
 
+def week_start(year: int, week: int) -> datetime.date:
+    return datetime.date(year, 1, 1) + datetime.timedelta(weeks=week)
+
+
+def week_ranges(year: int, now: datetime.datetime) -> list[tuple[int, int, int]]:
+    """(week index, from, to) unix ranges for each week of `year` that has started."""
+    now_ts = int(now.timestamp())
+    first = calendar.timegm((year, 1, 1, 0, 0, 0))
+    end_of_year = calendar.timegm((year + 1, 1, 1, 0, 0, 0))
+    out = []
+    week = 0
+    while (start := first + week * WEEK_SECONDS) < min(now_ts, end_of_year):
+        out.append((week, start, min(start + WEEK_SECONDS, now_ts, end_of_year)))
+        week += 1
+    return out
+
+
 def month_ranges(year: int, now: datetime.datetime) -> list[tuple[int, int, int]]:
     """(month index, from, to) unix ranges for each month of `year` that has started."""
     now_ts = int(now.timestamp())
@@ -276,9 +297,19 @@ class LastFmFetcher:
         uname = norm(member.lastfm_username)
         if uname in self._users:
             cached = self._users[uname]
-            return UserYear(member, cached.monthly, cached.names, cached.album_images, cached.prior_artists)
+            return UserYear(member, cached.monthly, cached.names, cached.album_images, cached.prior_artists,
+                            cached.weekly_artists)
         user = UserYear(member, {k: [collections.Counter() for _ in range(12)] for k in KINDS})
         ranges = month_ranges(self.year, self.now)
+        weeks = week_ranges(self.year, self.now)
+        user.weekly_artists = [collections.Counter() for _ in weeks]
+
+        async def week(w, start, end):
+            data = await self._get(
+                method="user.getweeklyartistchart", user=member.lastfm_username, **{"from": start, "to": end}
+            )
+            for a in _chart_items(data, "artist"):
+                user.weekly_artists[w][norm(a["name"])] += int(a.get("playcount", 0))
 
         async def month(kind, m, start, end):
             data = await self._get(
@@ -309,7 +340,10 @@ class LastFmFetcher:
                     user.album_images[(norm(a["artist"]["name"]), norm(a["name"]))] = img
 
         await asyncio.gather(
-            *(month(k, m, s, e) for m, s, e in ranges for k in KINDS), prior(), top_albums()
+            *(month(k, m, s, e) for m, s, e in ranges for k in KINDS),
+            *(week(w, s, e) for w, s, e in weeks),
+            prior(),
+            top_albums(),
         )
         self._users[uname] = user
         return user
@@ -365,9 +399,12 @@ def _listening_data(u: UserYear) -> UserListeningData:
 
 
 def _first_adoption(u: UserYear, artist: str) -> Optional[int]:
-    for m, counter in enumerate(u.monthly["artist"]):
-        if counter[artist] >= ADOPT_MONTHLY_PLAYS:
-            return m
+    """The week this person's plays of the artist this year reached ADOPT_PLAYS."""
+    total = 0
+    for w, counter in enumerate(u.weekly_artists):
+        total += counter[artist]
+        if total >= ADOPT_PLAYS:
+            return w
     return None
 
 
@@ -378,7 +415,7 @@ def _new_artists(users: list[UserYear]) -> set[str]:
 
 
 def spreads(users: list[UserYear]) -> list[tuple[str, int, int, list[tuple[int, int]]]]:
-    """(artist, patient zero, month, followers) for artists one person got into first."""
+    """(artist, patient zero, week, followers) for artists one person got into first."""
     out = []
     for artist in _new_artists(users):
         first = {i: m for i, u in enumerate(users) if (m := _first_adoption(u, artist)) is not None}
@@ -532,16 +569,16 @@ async def compute_rewind(year: int, users: list[UserYear], lookup: Lookup) -> Re
     patient_zero = None
     big = [s for s in all_spreads if len(s[3]) + 1 >= PATIENT_ZERO_MIN_PEOPLE]
     if big:
-        artist, zero, month, followers = max(
+        artist, zero, week, followers = max(
             big, key=lambda s: (len(s[3]), s[2] > 0, artist_people[s[0]][1], s[0])
         )
         patient_zero = PatientZero(
-            img=await artist_art(artist), artist=names.artist(artist), zero=zero, month=month,
+            img=await artist_art(artist), artist=names.artist(artist), zero=zero, week=week,
             followers=followers, plays=artist_people[artist][1],
         )
     trendsetter = None
     started = collections.defaultdict(list)
-    for artist, zero, _month, followers in all_spreads:
+    for artist, zero, _week, followers in all_spreads:
         started[zero].append((len(followers), artist_people[artist][1], artist))
     if started:
         who, items = max(

@@ -13,7 +13,7 @@ from typing import Callable, Optional
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from services.rewind_service import MONTH_ABBR, MONTH_NAMES, RewindData
+from services.rewind_service import MONTH_ABBR, MONTH_NAMES, RewindData, week_start
 
 logger = logging.getLogger("lastfm_collage_bot.rewind_cards")
 
@@ -399,19 +399,23 @@ class CardRenderer:
         if pz:
             self.art(im, pz.img, (72, 290), 220, 5)
             fit_text(d, (320, 320), pz.artist, FD(60), W - 400, "white")
+            def day(week, short=False):
+                dt = week_start(data.year, week)
+                return f"{MONTH_ABBR[dt.month - 1]} {dt.day}" if short else f"{MONTH_NAMES[dt.month - 1]} {dt.day}"
+
             last = pz.followers[-1][0]
-            fit_text(d, (320, 400), f"Started with {names[pz.zero]} in {MONTH_NAMES[pz.month]}.", F(32, "Medium"), W - 400, (255, 255, 255, 210))
-            fit_text(d, (320, 445), f"By {MONTH_NAMES[last]}, {len(pz.followers) + 1} of us were in.", F(32, "Medium"), W - 400, (255, 255, 255, 210))
-            steps = [(pz.month, pz.zero)] + list(pz.followers)
+            fit_text(d, (320, 400), f"Started with {names[pz.zero]} the week of {day(pz.week)}.", F(32, "Medium"), W - 400, (255, 255, 255, 210))
+            fit_text(d, (320, 445), f"By {day(last)}, {len(pz.followers) + 1} of us were in.", F(32, "Medium"), W - 400, (255, 255, 255, 210))
+            steps = [(pz.week, pz.zero)] + list(pz.followers)
             lx, top = 150, 600
             step = min(105, 400 / max(1, len(steps) - 1))
             d.line([(lx, top), (lx, top + step * (len(steps) - 1))], fill=(255, 255, 255, 90), width=6)
-            for k, (m, i) in enumerate(steps):
+            for k, (w, i) in enumerate(steps):
                 yy = top + k * step
                 self.avatar(im, lx, yy, i, r=min(28, int(step / 2) - 2))
-                text(d, (lx + 60, yy), MONTH_ABBR[m], F(30), GOLD, anchor="lm")
+                text(d, (lx + 52, yy), day(w, short=True), F(28), GOLD, anchor="lm")
                 label = names[i] + (" (patient zero)" if k == 0 else " caught it")
-                fit_text(d, (lx + 160, yy), label, FD(42, "Medium"), W - lx - 220, "white", anchor="lm")
+                fit_text(d, (lx + 190, yy), label, FD(42, "Medium"), W - lx - 250, "white", anchor="lm")
         if ts:
             rr(im, (60, 1060, W - 60, 1235), 28, (0, 0, 0, 70))
             self.avatar(im, 140, 1147, ts.who, r=46)
