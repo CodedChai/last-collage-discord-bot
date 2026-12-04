@@ -61,3 +61,9 @@ def test_url_variants_try_other_sizes_and_extensions():
         "https://lastfm.freetls.fastly.net/i/u/174s/abc.jpg",
     ]
     assert url_variants("https://cdn.discordapp.com/avatars/1/x.png") == ["https://cdn.discordapp.com/avatars/1/x.png"]
+
+
+def test_deepest_cut_caption_names_the_artist():
+    data = build()
+    text = caption("deepest_cut", data)
+    assert data.deepest.artist in text and "Last.fm" in text
