@@ -19,6 +19,10 @@ from services.rewind_service import (
 )
 
 
+def month_week(m):
+    return (datetime.date(2026, m + 1, 1) - datetime.date(2026, 1, 1)).days // 7
+
+
 def make_user(name, months=None, prior=None, album_images=None):
     """months: {month index: {"artist": {...}, "track": {(artist, track): n}, "album": {...}}}"""
     u = UserYear(Member(name, name.title()), {k: [collections.Counter() for _ in range(12)] for k in KINDS})
@@ -31,6 +35,10 @@ def make_user(name, months=None, prior=None, album_images=None):
                 else:
                     u.names[(kind, key)] = (key[0].title(), key[1].title())
                     u.names.setdefault(("artist", key[0]), key[0].title())
+    # Weekly artist plays: each month's plays land in that month's first week.
+    u.weekly_artists = [collections.Counter() for _ in range(53)]
+    for m, counter in enumerate(u.monthly["artist"]):
+        u.weekly_artists[month_week(m)].update(counter)
     u.prior_artists = prior or {}
     u.album_images = album_images or {}
     return u
@@ -96,7 +104,26 @@ def test_spreads_finds_patient_zero_and_skips_last_years_artists():
     found = {s[0]: s for s in spreads([a, b, c])}
     assert "old" not in found
     artist, zero, month, followers = found["tmbg"]
-    assert (zero, month, followers) == (0, 1, [(4, 1), (9, 2)])
+    assert (zero, month, followers) == (0, month_week(1), [(month_week(4), 1), (month_week(9), 2)])
+
+
+def test_adoption_counts_plays_across_weeks():
+    # Two plays in March and three in December add up to five, so c catches it in December.
+    a = make_user("a", {1: {"artist": {"tmbg": 9}}})
+    b = make_user("b", {4: {"artist": {"tmbg": 6}}})
+    c = make_user("c", {2: {"artist": {"tmbg": 2}}, 11: {"artist": {"tmbg": 3}}})
+    artist, zero, week, followers = {s[0]: s for s in spreads([a, b, c])}["tmbg"]
+    assert followers == [(month_week(4), 1), (month_week(11), 2)]
+
+
+def test_week_ranges_cover_the_year_so_far():
+    from services.rewind_service import week_ranges, week_start
+
+    now = datetime.datetime(2026, 1, 20, tzinfo=datetime.timezone.utc)
+    ranges = week_ranges(2026, now)
+    assert [w for w, _, _ in ranges] == [0, 1, 2]
+    assert ranges[-1][2] == int(now.timestamp())
+    assert week_start(2026, 2) == datetime.date(2026, 1, 15)
 
 
 @pytest.mark.asyncio
