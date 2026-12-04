@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 import aiohttp
 
 from cogs.collage_cog import CollageCog
+from cogs.rewind_cog import RewindCog
 from cogs.scheduled_collage_cog import ScheduledCollageCog
 from cogs.test_commands_cog import TestCommandsCog
 from cogs.unsubscribe_cog import UnsubscribeCog
@@ -47,6 +48,7 @@ class Bot(commands.Bot):
         await self.add_cog(TestCommandsCog(self))
         await self.add_cog(UnsubscribeCog(self))
         await self.add_cog(ViewCollageCog(self))
+        await self.add_cog(RewindCog(self))
         synced = await self.tree.sync()
         logger.info(f"Synced {len(synced)} global command(s)")
         guild_ids = await get_scheduled_guild_ids()

@@ -237,3 +237,41 @@ async def fetch_user_track_playcount(
         duration = time.perf_counter() - start
         LASTFM_REQUEST_LATENCY.record(duration, {"method": "track.getInfo"})
         LASTFM_REQUEST_COUNT.add(1, {"method": "track.getInfo", "status": status})
+
+
+@retry(
+    stop=stop_after_attempt(_RETRY_ATTEMPTS),
+    wait=wait_exponential(multiplier=1, min=_RETRY_WAIT_MIN, max=_RETRY_WAIT_MAX),
+    retry=retry_if_exception_type((aiohttp.ClientError, RetryableLastFmError, asyncio.TimeoutError)),
+    before_sleep=before_sleep_log(logger, logging.WARNING),
+    reraise=True,
+)
+async def fetch_lastfm_json(session: aiohttp.ClientSession, params: dict) -> dict:
+    """Call any Last.fm method and return the raw JSON, with the usual retries and errors."""
+    method = params.get("method", "?")
+    label = params.get("user") or params.get("artist") or ""
+    start = time.perf_counter()
+    status = "error"
+    try:
+        async with session.get(BASE_URL, params={**DEFAULT_PARAMS, **params}) as response:
+            if response.status == 200:
+                data = await response.json()
+                _check_for_errors(data)
+                status = "success"
+                return data
+            body = await response.text(errors="replace")
+            error_data = _parse_error_body(body)
+            logger.warning(
+                f"Failed to fetch {method} for {label}: HTTP {response.status} body={body[:300]!r}"
+            )
+            if error_data is not None and error_data["error"] not in RETRYABLE_LASTFM_ERRORS:
+                _check_for_errors(error_data)
+            if response.status in NON_RETRYABLE_STATUSES and error_data is None:
+                raise LastFmError(
+                    response.status, f"Last.fm rejected the request (HTTP {response.status})."
+                )
+            raise RetryableLastFmError(response.status, method, label)
+    finally:
+        duration = time.perf_counter() - start
+        LASTFM_REQUEST_LATENCY.record(duration, {"method": method})
+        LASTFM_REQUEST_COUNT.add(1, {"method": method, "status": status})
