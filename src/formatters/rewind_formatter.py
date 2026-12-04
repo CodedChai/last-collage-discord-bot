@@ -40,6 +40,12 @@ def caption(slug: str, data: RewindData) -> str:
         if u.kind == "track":
             return f"**Unlikely overlap.** [{u.artist} - {u.title}](<{_youtube_url(f'{u.artist} {u.title}')}>)"
         return f"**Unlikely overlap.** {u.artist}"
+    if slug == "deepest_cut" and data.deepest:
+        d = data.deepest
+        return (
+            f"**Deepest cut.** {names[d.who]} played {d.artist} {d.plays:,} times. "
+            f"Only {d.listeners:,} people on all of Last.fm listen to them."
+        )
     if slug == "deepest_cut":
         return "**Deepest cut.**"
     if slug == "time_capsule":
