@@ -12,6 +12,7 @@ import collections
 import datetime
 import logging
 import statistics
+import time
 from dataclasses import dataclass, field
 from typing import Optional, Protocol
 
@@ -33,7 +34,7 @@ DEEPEST_CUT_MIN_PLAYS = 25
 DEEPEST_CUT_ARTISTS_PER_USER = 60
 DEEPEST_CUT_ART_TRIES = 10
 # Plays of an artist this year that count as "into" them, for patient zero and trendsetter.
-# Counted week by week, so the date is the week someone crossed it.
+# Counted week by week to find the spread, then day by day within the week for the card.
 ADOPT_PLAYS = 5
 WEEK_SECONDS = 7 * 24 * 3600
 # More plays than this last year means the artist wasn't new to that person.
@@ -143,8 +144,8 @@ class DeepestCut(Art):
 class PatientZero(Art):
     artist: str
     zero: int
-    week: int
-    followers: list[tuple[int, int]]  # (week, person)
+    day: int  # days since Jan 1
+    followers: list[tuple[int, int]]  # (day, person), in the order they caught it
     plays: int
 
 
@@ -211,9 +212,14 @@ class Lookup(Protocol):
     async def track_image(self, artist: str, track: str) -> Optional[str]: ...
     async def album_image(self, artist: str, album: str) -> Optional[str]: ...
     async def artist_album_image(self, artist: str) -> Optional[str]: ...
+    async def daily_artist_plays(self, username: str, artist: str, week: int) -> Optional[list[int]]: ...
 
 
 # --- fetching ---
+
+
+def day_date(year: int, day: int) -> datetime.date:
+    return datetime.date(year, 1, 1) + datetime.timedelta(days=day)
 
 
 def week_start(year: int, week: int) -> datetime.date:
@@ -266,8 +272,32 @@ def parse_month(user: UserYear, month: int, kind: str, data: Optional[dict]) -> 
         counter[key] += plays
 
 
+# Last.fm's terms allow 5 requests/second per IP averaged over 5 minutes. Rewind
+# makes about a thousand calls per group, so it paces itself below that.
+MAX_REQUESTS_PER_SECOND = 4
+
+
+class RatePacer:
+    """Spaces calls at least 1/rate seconds apart, across all tasks sharing it."""
+
+    def __init__(self, rate: float, clock=time.monotonic, sleep=asyncio.sleep):
+        self.interval = 1 / rate
+        self._clock = clock
+        self._sleep = sleep
+        self._next = 0.0
+        self._lock = asyncio.Lock()
+
+    async def wait(self) -> None:
+        async with self._lock:
+            now = self._clock()
+            if now < self._next:
+                await self._sleep(self._next - now)
+                now = self._next
+            self._next = now + self.interval
+
+
 class LastFmFetcher:
-    """Pulls everything Rewind needs from Last.fm, caching per run and limiting concurrency."""
+    """Pulls everything Rewind needs from Last.fm, caching per run and pacing requests."""
 
     def __init__(self, session, year: int, now: Optional[datetime.datetime] = None, concurrency: int = 4):
         from services.lastfm_service import fetch_lastfm_json
@@ -277,6 +307,7 @@ class LastFmFetcher:
         self.year = year
         self.now = now or datetime.datetime.now(datetime.timezone.utc)
         self._sem = asyncio.Semaphore(concurrency)
+        self._pacer = RatePacer(MAX_REQUESTS_PER_SECOND)
         self._cache: dict[tuple, object] = {}
         self._users: dict[str, UserYear] = {}
 
@@ -285,6 +316,7 @@ class LastFmFetcher:
         if key in self._cache:
             return self._cache[key]
         async with self._sem:
+            await self._pacer.wait()
             try:
                 data = await self._fetch(self.session, params)
             except Exception as e:
@@ -369,6 +401,22 @@ class LastFmFetcher:
         except (TypeError, KeyError):
             return None
 
+    async def daily_artist_plays(self, username: str, artist: str, week: int) -> Optional[list[int]]:
+        """Plays of one artist on each day of a week, or None if any day failed."""
+        start = calendar.timegm((self.year, 1, 1, 0, 0, 0)) + week * WEEK_SECONDS
+        days = await asyncio.gather(*(
+            self._get(method="user.getweeklyartistchart", user=username,
+                      **{"from": start + d * 86400, "to": start + (d + 1) * 86400})
+            for d in range(7)
+        ))
+        if any(day is None for day in days):
+            return None
+        key = norm(artist)
+        return [
+            sum(int(a.get("playcount", 0)) for a in _chart_items(day, "artist") if norm(a["name"]) == key)
+            for day in days
+        ]
+
     async def artist_album_image(self, artist: str) -> Optional[str]:
         """Cover of the artist's most popular album on Last.fm with real art."""
         data = await self._get(method="artist.gettopalbums", artist=artist, autocorrect=1, limit=10)
@@ -412,6 +460,19 @@ def _new_artists(users: list[UserYear]) -> set[str]:
     """Artists nobody in the group was already into last year."""
     every = set().union(*(set(u.year("artist")) for u in users))
     return {a for a in every if all(u.prior_artists.get(a, 0) < PRIOR_YEAR_PLAYS for u in users)}
+
+
+async def adoption_day(u: UserYear, artist: str, week: int, lookup: Lookup) -> int:
+    """Narrow an adoption week down to the day, using daily charts for that one week."""
+    before = sum(c[artist] for c in u.weekly_artists[:week])
+    daily = await lookup.daily_artist_plays(u.member.lastfm_username, artist, week)
+    if daily:
+        total = before
+        for d, plays in enumerate(daily):
+            total += plays
+            if total >= ADOPT_PLAYS:
+                return week * 7 + d
+    return week * 7
 
 
 def spreads(users: list[UserYear]) -> list[tuple[str, int, int, list[tuple[int, int]]]]:
@@ -572,9 +633,18 @@ async def compute_rewind(year: int, users: list[UserYear], lookup: Lookup) -> Re
         artist, zero, week, followers = max(
             big, key=lambda s: (len(s[3]), s[2] > 0, artist_people[s[0]][1], s[0])
         )
+        # Weeks pick the spread; daily charts for each person's week give the exact day and order.
+        days = await asyncio.gather(
+            *(adoption_day(users[i], artist, w, lookup) for w, i in [(week, zero), *followers])
+        )
+        zero_day = days[0]
+        ordered = sorted(
+            ((max(day, zero_day), i) for day, (_, i) in zip(days[1:], followers)),
+            key=lambda p: (p[0], p[1]),
+        )
         patient_zero = PatientZero(
-            img=await artist_art(artist), artist=names.artist(artist), zero=zero, week=week,
-            followers=followers, plays=artist_people[artist][1],
+            img=await artist_art(artist), artist=names.artist(artist), zero=zero, day=zero_day,
+            followers=ordered, plays=artist_people[artist][1],
         )
     trendsetter = None
     started = collections.defaultdict(list)

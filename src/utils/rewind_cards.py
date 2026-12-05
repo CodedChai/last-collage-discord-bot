@@ -13,7 +13,7 @@ from typing import Callable, Optional
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from services.rewind_service import MONTH_ABBR, MONTH_NAMES, RewindData, week_start
+from services.rewind_service import MONTH_ABBR, MONTH_NAMES, RewindData, day_date
 
 logger = logging.getLogger("lastfm_collage_bot.rewind_cards")
 
@@ -399,14 +399,14 @@ class CardRenderer:
         if pz:
             self.art(im, pz.img, (72, 290), 220, 5)
             fit_text(d, (320, 320), pz.artist, FD(60), W - 400, "white")
-            def day(week, short=False):
-                dt = week_start(data.year, week)
+            def day(n, short=False):
+                dt = day_date(data.year, n)
                 return f"{MONTH_ABBR[dt.month - 1]} {dt.day}" if short else f"{MONTH_NAMES[dt.month - 1]} {dt.day}"
 
             last = pz.followers[-1][0]
-            fit_text(d, (320, 400), f"Started with {names[pz.zero]} the week of {day(pz.week)}.", F(32, "Medium"), W - 400, (255, 255, 255, 210))
+            fit_text(d, (320, 400), f"Started with {names[pz.zero]} on {day(pz.day)}.", F(32, "Medium"), W - 400, (255, 255, 255, 210))
             fit_text(d, (320, 445), f"By {day(last)}, {len(pz.followers) + 1} of us were in.", F(32, "Medium"), W - 400, (255, 255, 255, 210))
-            steps = [(pz.week, pz.zero)] + list(pz.followers)
+            steps = [(pz.day, pz.zero)] + list(pz.followers)
             lx, top = 150, 600
             step = min(105, 400 / max(1, len(steps) - 1))
             d.line([(lx, top), (lx, top + step * (len(steps) - 1))], fill=(255, 255, 255, 90), width=6)
