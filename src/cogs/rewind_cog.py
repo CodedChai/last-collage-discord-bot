@@ -126,7 +126,7 @@ class RewindCog(commands.Cog):
                 choices.append(app_commands.Choice(name=label[:100], value=f"{guild_id}:{channel_id}"))
         return choices[:25]
 
-    @app_commands.command(name="test-rewind", description="[OWNER] Preview a group's Rewind. Only you see it.")
+    @app_commands.command(name="test-rewind", description="[OWNER] Preview a group's Rewind and get a test DM. Only you see it.")
     @app_commands.describe(
         group="Which weekly-collage group to build it for",
         post_here="Post the cards in this channel, one per message, instead of only to you",
@@ -162,6 +162,19 @@ class RewindCog(commands.Cog):
             return
         items = produced.items()
         intro = items[0][1]
+        # Check the Christmas DMs can reach the owner, the same way the job sends them.
+        try:
+            await self.dm_owner(
+                f"🧪 Test DM from /test-rewind: Rewind {year} rendered {len(items) - 1} cards. "
+                "On Christmas you'll get ready, posted and failure DMs here."
+            )
+        except Exception as e:
+            logger.error("Rewind test DM failed", exc_info=True)
+            await interaction.followup.send(
+                f"⚠️ I couldn't DM you ({type(e).__name__}: {e}), so Christmas status DMs won't arrive. "
+                "Check that you share a server with the bot and allow DMs from its members.",
+                ephemeral=True,
+            )
         cards = [(slug, cap, png) for slug, cap, png in items[1:]]
 
         if post_here:
