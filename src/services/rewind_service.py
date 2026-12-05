@@ -277,6 +277,14 @@ def parse_month(user: UserYear, month: int, kind: str, data: Optional[dict]) -> 
 MAX_REQUESTS_PER_SECOND = 4
 
 
+class RewindIncomplete(Exception):
+    """Core listening data couldn't be fetched, so the stats would be wrong."""
+
+
+# Last.fm error for a username that doesn't exist (e.g. renamed account).
+LASTFM_USER_NOT_FOUND = 6
+
+
 class RatePacer:
     """Spaces calls at least 1/rate seconds apart, across all tasks sharing it."""
 
@@ -310,8 +318,12 @@ class LastFmFetcher:
         self._pacer = RatePacer(MAX_REQUESTS_PER_SECOND)
         self._cache: dict[tuple, object] = {}
         self._users: dict[str, UserYear] = {}
+        # Listening-history calls that failed even after retries. Any of these
+        # makes the stats wrong, so a strict build refuses to continue.
+        self.core_failures: list[str] = []
+        self.missing_users: set[str] = set()
 
-    async def _get(self, **params) -> Optional[dict]:
+    async def _get(self, core: bool = False, **params) -> Optional[dict]:
         key = tuple(sorted(params.items()))
         if key in self._cache:
             return self._cache[key]
@@ -322,6 +334,10 @@ class LastFmFetcher:
             except Exception as e:
                 logger.warning(f"Rewind: {params.get('method')} failed for {params}: {e}")
                 data = None
+                if getattr(e, "code", None) == LASTFM_USER_NOT_FOUND and params.get("user"):
+                    self.missing_users.add(params["user"])
+                elif core:
+                    self.core_failures.append(f"{params.get('method')} for {params.get('user')}: {e}")
         self._cache[key] = data
         return data
 
@@ -338,6 +354,7 @@ class LastFmFetcher:
 
         async def week(w, start, end):
             data = await self._get(
+                core=True,
                 method="user.getweeklyartistchart", user=member.lastfm_username, **{"from": start, "to": end}
             )
             for a in _chart_items(data, "artist"):
@@ -345,12 +362,14 @@ class LastFmFetcher:
 
         async def month(kind, m, start, end):
             data = await self._get(
+                core=True,
                 method=f"user.getweekly{kind}chart", user=member.lastfm_username, **{"from": start, "to": end}
             )
             parse_month(user, m, kind, data)
 
         async def prior():
             data = await self._get(
+                core=True,
                 method="user.getweeklyartistchart",
                 user=member.lastfm_username,
                 **{
@@ -730,10 +749,24 @@ async def compute_rewind(year: int, users: list[UserYear], lookup: Lookup) -> Re
     )
 
 
-async def build_rewind(session, year: int, members: list[Member], now: Optional[datetime.datetime] = None) -> Optional[RewindData]:
-    """Fetch and compute a group's Rewind. None if fewer than two people have listens."""
+async def build_rewind(
+    session, year: int, members: list[Member], now: Optional[datetime.datetime] = None, strict: bool = True,
+) -> Optional[RewindData]:
+    """Fetch and compute a group's Rewind. None if fewer than two people have listens.
+
+    Strict (the default) raises RewindIncomplete when any listening-history call
+    failed after its retries, rather than quietly computing stats without it.
+    A username Last.fm doesn't know is skipped, not treated as a failure.
+    """
     fetcher = LastFmFetcher(session, year, now)
     users = await asyncio.gather(*(fetcher.user_year(m) for m in members))
+    if fetcher.missing_users:
+        logger.warning(f"Rewind: skipping unknown Last.fm users {sorted(fetcher.missing_users)}")
+    if strict and fetcher.core_failures:
+        failures = fetcher.core_failures
+        raise RewindIncomplete(
+            f"{len(failures)} Last.fm listening-history call(s) failed, e.g. {failures[0]}"
+        )
     users = [u for u in users if u.scrobbles > 0]
     if len(users) < MIN_GROUP_SIZE:
         return None

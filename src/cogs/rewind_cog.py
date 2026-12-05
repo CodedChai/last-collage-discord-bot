@@ -1,32 +1,29 @@
-"""Rewind preview: /test-rewind, which only the bot owner can run.
+"""Rewind: the Christmas morning drop and the owner-only /test-rewind preview.
 
-There is no scheduled post yet. The command builds the chosen group's Rewind
-from the database and shows it only to the person who ran it (or, if asked,
-posts it in the channel the command was run in). It never sends anything to
-the chosen group's channel.
+The drop itself lives in services/rewind_job.py; this cog schedules it, hands it
+the bot's Discord and database pieces, and DMs the owner. /test-rewind builds
+the chosen group's Rewind through the same `produce` path and shows it only to
+the person who ran it (or posts it in the current channel if asked). It never
+sends anything to the chosen group's channel.
 """
 
-import asyncio
 import datetime
 import io
 import logging
 
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
-from formatters.rewind_formatter import caption, intro_text
-from services.db_service import get_all_weekly_schedules
+from services.db_service import get_all_weekly_schedules, get_rewind, mark_rewind_posted, save_rewind
 from services.metrics_service import track_command
-from services.rewind_service import Member, build_rewind
+from services.rewind_job import SCHEDULE_TIMES, Group, RewindJob, produce
+from services.rewind_service import Member
 from services.weekly_collage_service import fetch_member_safe, get_display_name
-from utils.rewind_cards import download_images, image_urls, render_cards
 
 logger = logging.getLogger("lastfm_collage_bot.rewind_cog")
 
 
-# Seconds between cards when posting in the channel.
-PREVIEW_POST_DELAY = 3
 # Discord allows 10 attachments per message.
 FILES_PER_MESSAGE = 10
 
@@ -45,9 +42,75 @@ async def group_members(bot: commands.Bot, guild_id: int, channel_id: int) -> li
     return members
 
 
+class DbStore:
+    async def get(self, group: Group, year: int) -> list[dict]:
+        return await get_rewind(group.guild_id, group.channel_id, year)
+
+    async def save(self, group: Group, year: int, items) -> None:
+        await save_rewind(group.guild_id, group.channel_id, year, items)
+
+    async def mark_posted(self, group: Group, year: int, position: int) -> None:
+        await mark_rewind_posted(group.guild_id, group.channel_id, year, position)
+
+
 class RewindCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self.job = RewindJob(
+            list_groups=self.list_groups,
+            render=self.render_group,
+            store=DbStore(),
+            post=self.post_card,
+            notify=self.dm_owner,
+        )
+
+    async def cog_load(self):
+        self.christmas_drop.start()
+
+    async def cog_unload(self):
+        self.christmas_drop.cancel()
+
+    @tasks.loop(time=SCHEDULE_TIMES)
+    async def christmas_drop(self):
+        await self.job.tick(datetime.datetime.now(datetime.timezone.utc))
+
+    @christmas_drop.before_loop
+    async def _before_christmas_drop(self):
+        await self.bot.wait_until_ready()
+
+    # --- pieces the job needs ---
+
+    async def list_groups(self) -> list[Group]:
+        """Every weekly-collage channel with at least 2 people."""
+        counts: dict[tuple[int, int], int] = {}
+        for s in await get_all_weekly_schedules():
+            counts[(s.guild_id, s.channel_id)] = counts.get((s.guild_id, s.channel_id), 0) + 1
+        groups = []
+        for (guild_id, channel_id), count in sorted(counts.items()):
+            if count < 2:
+                continue
+            guild = self.bot.get_guild(guild_id)
+            channel = guild.get_channel(channel_id) if guild else None
+            label = f"{guild.name if guild else guild_id} #{channel.name if channel else channel_id}"
+            groups.append(Group(guild_id, channel_id, label))
+        return groups
+
+    async def render_group(self, group: Group, year: int):
+        members = await group_members(self.bot, group.guild_id, group.channel_id)
+        produced = await produce(self.bot.session, year, members)
+        return produced.items() if produced else None
+
+    async def post_card(self, group: Group, text: str, png, filename: str) -> None:
+        channel = self.bot.get_channel(group.channel_id) or await self.bot.fetch_channel(group.channel_id)
+        if png is None:
+            await channel.send(text)
+        else:
+            await channel.send(text, file=discord.File(io.BytesIO(png), filename=filename))
+
+    async def dm_owner(self, text: str) -> None:
+        app = await self.bot.application_info()
+        owner = app.team.owner if app.team and app.team.owner else app.owner
+        await owner.send(text)
 
     async def group_choices(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
         schedules = await get_all_weekly_schedules()
@@ -63,7 +126,7 @@ class RewindCog(commands.Cog):
                 choices.append(app_commands.Choice(name=label[:100], value=f"{guild_id}:{channel_id}"))
         return choices[:25]
 
-    @app_commands.command(name="test-rewind", description="[OWNER] Preview a group's Rewind. Only you see it.")
+    @app_commands.command(name="test-rewind", description="[OWNER] Preview a group's Rewind and get a test DM. Only you see it.")
     @app_commands.describe(
         group="Which weekly-collage group to build it for",
         post_here="Post the cards in this channel, one per message, instead of only to you",
@@ -89,38 +152,48 @@ class RewindCog(commands.Cog):
 
         year = datetime.date.today().year
         try:
-            data = await build_rewind(self.bot.session, year, members)
-            if data is None:
-                await interaction.followup.send("Not enough listening data this year.", ephemeral=True)
-                return
-            images = await download_images(self.bot.session, image_urls(data))
-            cards = await asyncio.to_thread(render_cards, data, images)
+            produced = await produce(self.bot.session, year, members)
         except Exception as e:
             logger.error("Rewind preview failed", exc_info=True)
             await interaction.followup.send(f"Rewind failed: {e}", ephemeral=True)
             return
+        if produced is None:
+            await interaction.followup.send("Not enough listening data this year.", ephemeral=True)
+            return
+        items = produced.items()
+        intro = items[0][1]
+        # Check the Christmas DMs can reach the owner, the same way the job sends them.
+        try:
+            await self.dm_owner(
+                f"🧪 Test DM from /test-rewind: Rewind {year} rendered {len(items) - 1} cards. "
+                "On Christmas you'll get ready, posted and failure DMs here."
+            )
+        except Exception as e:
+            logger.error("Rewind test DM failed", exc_info=True)
+            await interaction.followup.send(
+                f"⚠️ I couldn't DM you ({type(e).__name__}: {e}), so Christmas status DMs won't arrive. "
+                "Check that you share a server with the bot and allow DMs from its members.",
+                ephemeral=True,
+            )
+        cards = [(slug, cap, png) for slug, cap, png in items[1:]]
 
         if post_here:
             await interaction.followup.send(f"Posting {len(cards)} cards here.", ephemeral=True)
             channel = interaction.channel
-            await channel.send("**[REWIND PREVIEW]** " + intro_text(data))
-            for card in cards:
-                await asyncio.sleep(PREVIEW_POST_DELAY)
-                await channel.send(
-                    caption(card.slug, data),
-                    file=discord.File(io.BytesIO(card.png), filename=f"rewind_{card.slug}.png"),
-                )
+            await channel.send("**[REWIND PREVIEW]** " + intro)
+            for slug, cap, png in cards:
+                await channel.send(cap, file=discord.File(io.BytesIO(png), filename=f"rewind_{slug}.png"))
             return
 
-        await interaction.followup.send("**[REWIND PREVIEW]** " + intro_text(data), ephemeral=True)
+        await interaction.followup.send("**[REWIND PREVIEW]** " + intro, ephemeral=True)
         for start in range(0, len(cards), FILES_PER_MESSAGE):
             batch = cards[start:start + FILES_PER_MESSAGE]
             files = [
-                discord.File(io.BytesIO(c.png), filename=f"{start + k + 1:02d}_{c.slug}.png")
-                for k, c in enumerate(batch)
+                discord.File(io.BytesIO(png), filename=f"{start + k + 1:02d}_{slug}.png")
+                for k, (slug, _cap, png) in enumerate(batch)
             ]
             await interaction.followup.send(files=files, ephemeral=True)
-        captions = "\n\n".join(t for c in cards if (t := caption(c.slug, data)))
+        captions = "\n\n".join(cap for _slug, cap, _png in cards if cap)
         for chunk in _chunks(captions):
             await interaction.followup.send(chunk, ephemeral=True)
 
