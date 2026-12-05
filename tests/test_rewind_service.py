@@ -1,3 +1,4 @@
+import asyncio
 import collections
 import datetime
 import os
@@ -56,6 +57,9 @@ class FakeLookup:
 
     async def album_image(self, artist, album):
         return f"https://img/album/{artist}/{album}"
+
+    async def daily_artist_plays(self, username, artist, week):
+        return getattr(self, "daily", {}).get((username, artist, week))
 
     async def artist_album_image(self, artist):
         return f"https://img/artist/{artist}"
@@ -157,3 +161,15 @@ async def test_unlikely_overlap_needs_real_plays_or_falls_back_to_artist():
     assert u is not None
     # One shared play each is too thin for a song, so it names the shared artist instead.
     assert u.kind == "artist" and {u.a, u.b} == {0, 1}
+
+
+def test_adoption_day_narrows_the_week():
+    from services.rewind_service import adoption_day
+
+    u = make_user("a", {1: {"artist": {"tmbg": 9}}})
+    w = month_week(1)
+    lookup = FakeLookup()
+    lookup.daily = {("a", "tmbg", w): [0, 2, 0, 4, 3, 0, 0]}
+    assert asyncio.run(adoption_day(u, "tmbg", w, lookup)) == w * 7 + 3
+    # No daily data: fall back to the start of the week.
+    assert asyncio.run(adoption_day(u, "tmbg", w, FakeLookup())) == w * 7
