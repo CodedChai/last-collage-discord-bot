@@ -25,8 +25,6 @@ from services.weekly_collage_service import fetch_member_safe, get_display_name
 logger = logging.getLogger("lastfm_collage_bot.rewind_cog")
 
 
-# Seconds between cards when posting in the channel.
-PREVIEW_POST_DELAY = 3
 # Discord allows 10 attachments per message.
 FILES_PER_MESSAGE = 10
 
@@ -172,7 +170,6 @@ class RewindCog(commands.Cog):
             channel = interaction.channel
             await channel.send("**[REWIND PREVIEW]** " + intro)
             for slug, cap, png in cards:
-                await asyncio.sleep(PREVIEW_POST_DELAY)
                 await channel.send(cap, file=discord.File(io.BytesIO(png), filename=f"rewind_{slug}.png"))
             return
 

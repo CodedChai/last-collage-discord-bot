@@ -4,8 +4,8 @@ On Dec 25 (America/Chicago) the bot wakes every 30 minutes from 3:00 to 10:30:
 
 - Before 9:00 it renders any group that isn't saved yet, retrying on the next
   wake if Last.fm or anything else fails. Finished cards go to Postgres.
-- From 9:00 it posts saved cards that haven't been posted, one per message,
-  marking each as it goes, so a restart picks up where it left off.
+- From 9:00 it posts saved cards that haven't been posted, back to back, one
+  per message, marking each as it goes, so a restart picks up where it left off.
 - The owner gets a DM when a group is rendered, when it's posted, and when
   something is still failing (from 8:00 on, or on any failure after 9:00).
 
@@ -33,8 +33,6 @@ POST_AT = datetime.time(9, 0)
 # Every 30 minutes from 3:00 to 10:30, so renders get several tries before 9
 # and a restart around 9 still posts.
 SCHEDULE_TIMES = [datetime.time(h, m, tzinfo=CT) for h in range(3, 11) for m in (0, 30)]
-# Seconds between cards in the channel.
-CARD_POST_DELAY = 20
 
 
 @dataclass
@@ -81,7 +79,6 @@ class RewindJob:
     store: Store
     post: Callable[[Group, str, Optional[bytes], str], Awaitable[None]]
     notify: Callable[[str], Awaitable[None]]
-    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     # Notes already DMed, so each one is only sent once.
     _sent: set[str] = field(default_factory=set)
     _running: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -116,9 +113,7 @@ class RewindJob:
 
     async def _post_remaining(self, group: Group, year: int, rows: list[dict]) -> int:
         pending = [r for r in rows if r["posted_at"] is None]
-        for k, row in enumerate(pending):
-            if k:
-                await self.sleep(CARD_POST_DELAY)
+        for row in pending:
             filename = f"rewind_{year}_{row['position']:02d}_{row['slug']}.png"
             await self.post(group, row["caption"], row["png"], filename)
             await self.store.mark_posted(group, year, row["position"])

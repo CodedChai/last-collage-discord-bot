@@ -49,7 +49,7 @@ class Harness:
         self.fail_post_after = None
         self.job = RewindJob(
             list_groups=self.list_groups, render=self.render, store=self.store,
-            post=self.post, notify=self.notify, sleep=self.sleep,
+            post=self.post, notify=self.notify,
         )
 
     async def list_groups(self):
@@ -69,9 +69,6 @@ class Harness:
 
     async def notify(self, text):
         self.dms.append(text)
-
-    async def sleep(self, _):
-        pass
 
 
 @pytest.mark.asyncio
@@ -161,7 +158,7 @@ async def test_resumes_after_posting_failure_without_duplicates():
     assert any("posting stopped" in d for d in h.dms)
     # Simulate a restart: new job, same store.
     h.fail_post_after = None
-    h.job = RewindJob(h.list_groups, h.render, h.store, h.post, h.notify, h.sleep)
+    h.job = RewindJob(h.list_groups, h.render, h.store, h.post, h.notify)
     await h.job.tick(at(9, 30))
     assert [c for _, c, _ in h.posts] == ["hello", "c1", "c2"]
 
