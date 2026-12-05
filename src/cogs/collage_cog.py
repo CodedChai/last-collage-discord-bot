@@ -32,6 +32,85 @@ GRID_SIZE_OPTIONS = [
 ]
 
 
+async def handle_collage_submission(
+    interaction: discord.Interaction,
+    session,
+    username: str,
+    period: str,
+    grid_size: str,
+) -> None:
+    """Handle a submitted collage form.
+
+    Uses only interaction.response.send_message, interaction.followup.send,
+    interaction.channel and interaction.user, so the acceptance harness can
+    drive it with a stand-in interaction.
+    """
+    try:
+        request = CollageRequest(
+            username=username,
+            period=period,
+            grid_size=grid_size,
+        )
+    except ValidationError as e:
+        error_msg = e.errors()[0]["msg"] if e.errors() else "Invalid input."
+        await interaction.response.send_message(error_msg, ephemeral=True)
+        return
+
+    logger.info(
+        f"Collage creation requested for user: {request.username}, period: {request.period}, "
+        f"grid: {request.grid_size} by {interaction.user}"
+    )
+
+    await interaction.response.send_message(
+        f"Creating collage for {request.username}. Please wait a moment.",
+        ephemeral=True,
+    )
+
+    try:
+        title = f"{interaction.user.display_name}'s Top {PERIOD_LABELS.get(request.period, request.period)} Collage"
+        found = await fetch_and_send_collage(
+            interaction.channel,
+            session,
+            request.username,
+            request.period,
+            title,
+            grid_size_str=request.grid_size,
+        )
+
+        if not found:
+            logger.warning(f"No data found for Last.fm user: {request.username}")
+            await interaction.followup.send(
+                "No data found for that user. Please ensure scrobbling is enabled for https://last.fm",
+                ephemeral=True,
+            )
+            return
+
+        await save_user_preference(
+            UserPreference(
+                discord_user_id=interaction.user.id,
+                lastfm_username=request.username,
+            )
+        )
+        logger.info(f"Successfully created collage for {request.username}")
+
+    except LastFmError as e:
+        logger.warning(
+            f"Last.fm API error for {request.username}: {e.message} (code {e.code})"
+        )
+        await interaction.followup.send(e.message, ephemeral=True)
+    except Exception as e:
+        logger.error(
+            f"Error creating collage for {request.username}: {e}", exc_info=True
+        )
+        try:
+            await interaction.followup.send(
+                "An error occurred while creating the collage. Please try again later.",
+                ephemeral=True,
+            )
+        except Exception:
+            pass
+
+
 class CollageModal(discord.ui.Modal, title="Create Collage"):
     username = ui.TextInput(
         label="Last.fm Username",
@@ -53,70 +132,13 @@ class CollageModal(discord.ui.Modal, title="Create Collage"):
             self.username.default = default_username
 
     async def on_submit(self, interaction: discord.Interaction):
-        try:
-            request = CollageRequest(
-                username=self.username.value,
-                period=self.period.component.values[0],
-                grid_size=self.grid_size.component.values[0],
-            )
-        except ValidationError as e:
-            error_msg = e.errors()[0]["msg"] if e.errors() else "Invalid input."
-            await interaction.response.send_message(error_msg, ephemeral=True)
-            return
-
-        logger.info(
-            f"Collage creation requested for user: {request.username}, period: {request.period}, "
-            f"grid: {request.grid_size} by {interaction.user}"
+        await handle_collage_submission(
+            interaction,
+            self.session,
+            username=self.username.value,
+            period=self.period.component.values[0],
+            grid_size=self.grid_size.component.values[0],
         )
-
-        await interaction.response.send_message(
-            f"Creating collage for {request.username}. Please wait a moment.",
-            ephemeral=True,
-        )
-
-        try:
-            title = f"{interaction.user.display_name}'s Top {PERIOD_LABELS.get(request.period, request.period)} Collage"
-            found = await fetch_and_send_collage(
-                interaction.channel,
-                self.session,
-                request.username,
-                request.period,
-                title,
-                grid_size_str=request.grid_size,
-            )
-
-            if not found:
-                logger.warning(f"No data found for Last.fm user: {request.username}")
-                await interaction.followup.send(
-                    "No data found for that user. Please ensure scrobbling is enabled for https://last.fm",
-                    ephemeral=True,
-                )
-                return
-
-            await save_user_preference(
-                UserPreference(
-                    discord_user_id=interaction.user.id,
-                    lastfm_username=request.username,
-                )
-            )
-            logger.info(f"Successfully created collage for {request.username}")
-
-        except LastFmError as e:
-            logger.warning(
-                f"Last.fm API error for {request.username}: {e.message} (code {e.code})"
-            )
-            await interaction.followup.send(e.message, ephemeral=True)
-        except Exception as e:
-            logger.error(
-                f"Error creating collage for {request.username}: {e}", exc_info=True
-            )
-            try:
-                await interaction.followup.send(
-                    "An error occurred while creating the collage. Please try again later.",
-                    ephemeral=True,
-                )
-            except Exception:
-                pass
 
     async def on_error(
         self, interaction: discord.Interaction, error: Exception

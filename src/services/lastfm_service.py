@@ -28,7 +28,8 @@ load_dotenv()
 
 logger = logging.getLogger("lastfm_collage_bot.lastfm_service")
 
-BASE_URL = "http://ws.audioscrobbler.com/2.0/"
+# Overridable so acceptance tests can point the bot at a mock Last.fm.
+BASE_URL = os.getenv("LAST_FM_API_URL", "http://ws.audioscrobbler.com/2.0/")
 
 # Artists and tracks feed overlap scoring, so fetch deeper than Last.fm's default of 50.
 OVERLAP_FETCH_LIMIT = 200
