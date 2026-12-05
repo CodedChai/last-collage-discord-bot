@@ -12,6 +12,7 @@ import collections
 import datetime
 import logging
 import statistics
+import time
 from dataclasses import dataclass, field
 from typing import Optional, Protocol
 
@@ -271,8 +272,32 @@ def parse_month(user: UserYear, month: int, kind: str, data: Optional[dict]) -> 
         counter[key] += plays
 
 
+# Last.fm's terms allow 5 requests/second per IP averaged over 5 minutes. Rewind
+# makes about a thousand calls per group, so it paces itself below that.
+MAX_REQUESTS_PER_SECOND = 4
+
+
+class RatePacer:
+    """Spaces calls at least 1/rate seconds apart, across all tasks sharing it."""
+
+    def __init__(self, rate: float, clock=time.monotonic, sleep=asyncio.sleep):
+        self.interval = 1 / rate
+        self._clock = clock
+        self._sleep = sleep
+        self._next = 0.0
+        self._lock = asyncio.Lock()
+
+    async def wait(self) -> None:
+        async with self._lock:
+            now = self._clock()
+            if now < self._next:
+                await self._sleep(self._next - now)
+                now = self._next
+            self._next = now + self.interval
+
+
 class LastFmFetcher:
-    """Pulls everything Rewind needs from Last.fm, caching per run and limiting concurrency."""
+    """Pulls everything Rewind needs from Last.fm, caching per run and pacing requests."""
 
     def __init__(self, session, year: int, now: Optional[datetime.datetime] = None, concurrency: int = 4):
         from services.lastfm_service import fetch_lastfm_json
@@ -282,6 +307,7 @@ class LastFmFetcher:
         self.year = year
         self.now = now or datetime.datetime.now(datetime.timezone.utc)
         self._sem = asyncio.Semaphore(concurrency)
+        self._pacer = RatePacer(MAX_REQUESTS_PER_SECOND)
         self._cache: dict[tuple, object] = {}
         self._users: dict[str, UserYear] = {}
 
@@ -290,6 +316,7 @@ class LastFmFetcher:
         if key in self._cache:
             return self._cache[key]
         async with self._sem:
+            await self._pacer.wait()
             try:
                 data = await self._fetch(self.session, params)
             except Exception as e:

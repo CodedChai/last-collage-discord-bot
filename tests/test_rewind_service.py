@@ -173,3 +173,24 @@ def test_adoption_day_narrows_the_week():
     assert asyncio.run(adoption_day(u, "tmbg", w, lookup)) == w * 7 + 3
     # No daily data: fall back to the start of the week.
     assert asyncio.run(adoption_day(u, "tmbg", w, FakeLookup())) == w * 7
+
+
+def test_rate_pacer_spaces_calls():
+    from services.rewind_service import RatePacer
+
+    clock = [0.0]
+    slept = []
+
+    async def fake_sleep(sec):
+        slept.append(sec)
+        clock[0] += sec
+
+    pacer = RatePacer(4, clock=lambda: clock[0], sleep=fake_sleep)
+
+    async def run():
+        for _ in range(5):
+            await pacer.wait()
+
+    asyncio.run(run())
+    # Five calls at 4/second take one second: four waits of a quarter second.
+    assert slept == [0.25] * 4 and clock[0] == 1.0
