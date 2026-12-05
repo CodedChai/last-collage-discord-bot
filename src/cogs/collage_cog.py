@@ -5,7 +5,7 @@ import discord
 from discord import app_commands, ui
 from discord.ext import commands
 from pydantic import ValidationError
-from models import CollageRequest, UserPreference
+from models import CollageRequest, UserPreference, validation_message
 from services.lastfm_service import LastFmError
 from services.db_service import get_lastfm_username, save_user_preference
 from utils.embed_utils import PERIOD_LABELS
@@ -52,7 +52,7 @@ async def handle_collage_submission(
             grid_size=grid_size,
         )
     except ValidationError as e:
-        error_msg = e.errors()[0]["msg"] if e.errors() else "Invalid input."
+        error_msg = validation_message(e)
         await interaction.response.send_message(error_msg, ephemeral=True)
         return
 
