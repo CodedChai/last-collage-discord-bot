@@ -7,7 +7,6 @@ the person who ran it (or posts it in the current channel if asked). It never
 sends anything to the chosen group's channel.
 """
 
-import asyncio
 import datetime
 import io
 import logging
