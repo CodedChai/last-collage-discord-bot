@@ -1,0 +1,27 @@
+{
+  "name": "quiet-albums",
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPath": "/2.0/",
+    "queryParameters": {
+      "user": {
+        "equalTo": "axx_quiet"
+      },
+      "method": {
+        "equalTo": "user.getTopAlbums"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "topalbums": {
+        "album": []
+      }
+    }
+  }
+}

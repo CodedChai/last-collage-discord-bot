@@ -1,0 +1,56 @@
+{
+  "name": "happy-artists",
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPath": "/2.0/",
+    "queryParameters": {
+      "user": {
+        "equalTo": "axx_happy"
+      },
+      "method": {
+        "equalTo": "user.getTopArtists"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "topartists": {
+        "artist": [
+          {
+            "name": "Radiohead",
+            "playcount": "52",
+            "@attr": {
+              "rank": "1"
+            }
+          },
+          {
+            "name": "Joni Mitchell",
+            "playcount": "40",
+            "@attr": {
+              "rank": "2"
+            }
+          },
+          {
+            "name": "Miles Davis",
+            "playcount": "22",
+            "@attr": {
+              "rank": "3"
+            }
+          },
+          {
+            "name": "Björk",
+            "playcount": "13",
+            "@attr": {
+              "rank": "4"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,36 @@
+# What the acceptance suite runs the bot against. axx.yaml starts and stops
+# this stack; ports are offset so it doesn't clash with a local dev stack.
+name: last-collage-axx
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: collage
+      POSTGRES_PASSWORD: collage
+      POSTGRES_DB: collage
+    ports: ["55432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U collage -d collage"]
+      interval: 1s
+      retries: 60
+
+  redis:
+    image: redis:7-alpine
+    ports: ["56379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      retries: 60
+
+  # Stands in for Last.fm: both the API (ws.audioscrobbler.com) and the
+  # album-art CDN, so the bot never leaves the machine during a run.
+  lastfm:
+    image: wiremock/wiremock:3.13.1
+    ports: ["18089:8080"]
+    volumes:
+      - ./wiremock:/home/wiremock:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8080/__admin/health || exit 1"]
+      interval: 1s
+      retries: 60

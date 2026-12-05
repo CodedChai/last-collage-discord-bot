@@ -1,0 +1,108 @@
+{
+  "name": "happy-albums",
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPath": "/2.0/",
+    "queryParameters": {
+      "user": {
+        "equalTo": "axx_happy"
+      },
+      "method": {
+        "equalTo": "user.getTopAlbums"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "topalbums": {
+        "album": [
+          {
+            "name": "Kid A",
+            "artist": {
+              "name": "Radiohead"
+            },
+            "playcount": "40",
+            "@attr": {
+              "rank": "1"
+            },
+            "image": [
+              {
+                "size": "small",
+                "#text": ""
+              },
+              {
+                "size": "extralarge",
+                "#text": "http://localhost:18089/i/u/300x300/happy-1.jpg"
+              }
+            ]
+          },
+          {
+            "name": "Blue",
+            "artist": {
+              "name": "Joni Mitchell"
+            },
+            "playcount": "31",
+            "@attr": {
+              "rank": "2"
+            },
+            "image": [
+              {
+                "size": "small",
+                "#text": ""
+              },
+              {
+                "size": "extralarge",
+                "#text": "http://localhost:18089/i/u/300x300/happy-2.jpg"
+              }
+            ]
+          },
+          {
+            "name": "Bitches Brew",
+            "artist": {
+              "name": "Miles Davis"
+            },
+            "playcount": "22",
+            "@attr": {
+              "rank": "3"
+            },
+            "image": [
+              {
+                "size": "small",
+                "#text": ""
+              },
+              {
+                "size": "extralarge",
+                "#text": "http://localhost:18089/i/u/300x300/happy-3.jpg"
+              }
+            ]
+          },
+          {
+            "name": "Vespertine",
+            "artist": {
+              "name": "Björk"
+            },
+            "playcount": "12",
+            "@attr": {
+              "rank": "4"
+            },
+            "image": [
+              {
+                "size": "small",
+                "#text": ""
+              },
+              {
+                "size": "extralarge",
+                "#text": "http://localhost:18089/i/u/300x300/happy-4.jpg"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

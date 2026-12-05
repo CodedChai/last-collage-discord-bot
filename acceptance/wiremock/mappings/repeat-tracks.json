@@ -1,0 +1,38 @@
+{
+  "name": "repeat-tracks",
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPath": "/2.0/",
+    "queryParameters": {
+      "user": {
+        "equalTo": "axx_repeat"
+      },
+      "method": {
+        "equalTo": "user.getTopTracks"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "toptracks": {
+        "track": [
+          {
+            "name": "Only Shallow",
+            "artist": {
+              "name": "My Bloody Valentine"
+            },
+            "playcount": "8",
+            "@attr": {
+              "rank": "1"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

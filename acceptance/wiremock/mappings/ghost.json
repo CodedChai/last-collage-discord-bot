@@ -1,0 +1,23 @@
+{
+  "name": "ghost",
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPath": "/2.0/",
+    "queryParameters": {
+      "user": {
+        "equalTo": "axx_ghost"
+      }
+    }
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "error": 6,
+      "message": "User not found"
+    }
+  }
+}

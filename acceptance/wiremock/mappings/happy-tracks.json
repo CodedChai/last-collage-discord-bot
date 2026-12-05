@@ -1,0 +1,58 @@
+{
+  "name": "happy-tracks",
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPath": "/2.0/",
+    "queryParameters": {
+      "user": {
+        "equalTo": "axx_happy"
+      },
+      "method": {
+        "equalTo": "user.getTopTracks"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "toptracks": {
+        "track": [
+          {
+            "name": "Idioteque",
+            "artist": {
+              "name": "Radiohead"
+            },
+            "playcount": "12",
+            "@attr": {
+              "rank": "1"
+            }
+          },
+          {
+            "name": "A Case of You",
+            "artist": {
+              "name": "Joni Mitchell"
+            },
+            "playcount": "9",
+            "@attr": {
+              "rank": "2"
+            }
+          },
+          {
+            "name": "Hidden Place",
+            "artist": {
+              "name": "Björk"
+            },
+            "playcount": "1",
+            "@attr": {
+              "rank": "3"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

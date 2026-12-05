@@ -1,0 +1,48 @@
+name: acceptance
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # The bot runs from source during the suite (axx.yaml: services.bot).
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: ".python-version"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+
+      - uses: nimbusxr/setup-axx@v0
+      # What axx prepares for the project's packs, kept between runs (minutes, on a fresh runner).
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/axx/builds
+            ~/.cache/axx/go
+            ~/.cache/axx/versions
+          key: axx-${{ runner.os }}-${{ hashFiles('axx.yaml', 'axx-packs.yaml', 'axx-packs.lock') }}
+          restore-keys: axx-${{ runner.os }}-
+
+      - run: axx fmt --check
+      - run: axx validate
+      - run: axx run --format junit:build/axx/junit.xml --format html:build/axx/report.html
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: axx-report
+          path: |
+            build/axx/
+            .axx/logs/

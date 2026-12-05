@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nimbusxr/axx/main/schemas/v0/axx.schema.json
+# axx configuration: https://axx.nimbusxr.us/references/config/
+# Acceptance suite: see acceptance/README.md.
+version: 1
+# The axx version this project runs on, whichever is installed. `axx upgrade` moves it.
+axx: 0.8.5
+
+run:
+  paths: [acceptance/features]
+
+properties:
+  local.host: localhost
+
+services:
+  # Postgres, Redis and a WireMock standing in for Last.fm, as a stack of its own
+  # (not one you develop with); stopped after the run, its volumes removed.
+  infra:
+    command: docker compose -f acceptance/compose.yaml -p last-collage-axx up
+    cleanup: docker compose -f acceptance/compose.yaml -p last-collage-axx down -v --remove-orphans
+    ready:
+      exec: sh acceptance/infra-healthy.sh
+      timeout: 180s
+      interval: 2s
+
+  # The bot behind a test-only HTTP front door (src/acceptance_harness.py) in
+  # place of Discord's gateway. Run it from the env with requirements.txt.
+  bot:
+    dependsOn: [infra]
+    dir: src
+    command: python acceptance_harness.py
+    env:
+      TESTING: "1"
+      HARNESS_PORT: "18080"
+      LAST_FM_API_KEY: test-key
+      LAST_FM_API_URL: http://localhost:18089/2.0/
+      DATABASE_URL: postgresql://collage:collage@localhost:55432/collage
+      REDIS_URL: redis://localhost:56379/0
+    ready:
+      http:
+        url: http://${sys:local.host}:18080/health
+      timeout: 60s
+      interval: 1s
