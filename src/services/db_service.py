@@ -49,6 +49,21 @@ class DatabaseService:
                 )
                 """
             )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS rewind_cards (
+                    guild_id BIGINT NOT NULL,
+                    channel_id BIGINT NOT NULL,
+                    year INTEGER NOT NULL,
+                    position INTEGER NOT NULL,
+                    slug TEXT NOT NULL,
+                    caption TEXT NOT NULL,
+                    png BYTEA,
+                    posted_at TIMESTAMPTZ,
+                    PRIMARY KEY (guild_id, channel_id, year, position)
+                )
+                """
+            )
         logger.info("Database initialized")
 
     async def close(self) -> None:
@@ -203,6 +218,46 @@ class DatabaseService:
                 for row in rows
             ]
 
+    # --- Rewind: rendered cards saved before posting, so a restart can resume ---
+
+    async def save_rewind(self, guild_id: int, channel_id: int, year: int, items: list[tuple[str, str, bytes | None]]) -> None:
+        """Replace a group's saved Rewind with items (slug, caption, png), in posting order."""
+        async with self._track_query("save_rewind"):
+            async with self.pool.acquire() as conn:
+                async with conn.transaction():
+                    await conn.execute(
+                        "DELETE FROM rewind_cards WHERE guild_id = $1 AND channel_id = $2 AND year = $3",
+                        guild_id, channel_id, year,
+                    )
+                    await conn.executemany(
+                        """
+                        INSERT INTO rewind_cards (guild_id, channel_id, year, position, slug, caption, png)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7)
+                        """,
+                        [(guild_id, channel_id, year, i, slug, cap, png) for i, (slug, cap, png) in enumerate(items)],
+                    )
+
+    async def get_rewind(self, guild_id: int, channel_id: int, year: int) -> list[dict]:
+        async with self._track_query("get_rewind"):
+            rows = await self.pool.fetch(
+                """
+                SELECT position, slug, caption, png, posted_at FROM rewind_cards
+                WHERE guild_id = $1 AND channel_id = $2 AND year = $3 ORDER BY position
+                """,
+                guild_id, channel_id, year,
+            )
+            return [dict(r) for r in rows]
+
+    async def mark_rewind_posted(self, guild_id: int, channel_id: int, year: int, position: int) -> None:
+        async with self._track_query("mark_rewind_posted"):
+            await self.pool.execute(
+                """
+                UPDATE rewind_cards SET posted_at = now()
+                WHERE guild_id = $1 AND channel_id = $2 AND year = $3 AND position = $4
+                """,
+                guild_id, channel_id, year, position,
+            )
+
 
 _db: DatabaseService | None = None
 
@@ -272,3 +327,15 @@ async def get_channel_schedule_day(guild_id: int, channel_id: int) -> int | None
 
 async def get_all_channel_schedule_settings() -> list[ChannelScheduleSettings]:
     return await get_db().get_all_channel_schedule_settings()
+
+
+async def save_rewind(guild_id: int, channel_id: int, year: int, items: list[tuple[str, str, bytes | None]]) -> None:
+    await get_db().save_rewind(guild_id, channel_id, year, items)
+
+
+async def get_rewind(guild_id: int, channel_id: int, year: int) -> list[dict]:
+    return await get_db().get_rewind(guild_id, channel_id, year)
+
+
+async def mark_rewind_posted(guild_id: int, channel_id: int, year: int, position: int) -> None:
+    await get_db().mark_rewind_posted(guild_id, channel_id, year, position)
