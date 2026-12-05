@@ -19,6 +19,7 @@ from models import (
     WeeklyJoinRequest,
     WeeklySchedule,
     channels_to_post_today,
+    validation_message,
     DEFAULT_SUMMARY_DAY,
 )
 
@@ -306,6 +307,21 @@ class TestCollageRequest:
     def test_invalid_grid_size(self):
         with pytest.raises(ValidationError):
             CollageRequest(username="user1", period="7day", grid_size="10")
+
+
+class TestValidationMessage:
+    def test_our_validator_message_has_no_pydantic_prefix(self):
+        with pytest.raises(ValidationError) as exc:
+            CollageRequest(username="!", period="7day", grid_size="3")
+        assert validation_message(exc.value) == (
+            "Last.fm username must be 2-15 characters and contain only letters, "
+            "numbers, hyphens, or underscores."
+        )
+
+    def test_other_errors_keep_pydantic_message(self):
+        with pytest.raises(ValidationError) as exc:
+            CollageRequest(username="user1", period="2weeks", grid_size="3")
+        assert validation_message(exc.value) == exc.value.errors()[0]["msg"]
 
 
 # --- WeeklyJoinRequest ---

@@ -1,7 +1,7 @@
 import re
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, Field, AliasPath, field_validator
+from pydantic import BaseModel, Field, AliasPath, ValidationError, field_validator
 
 
 LASTFM_USERNAME_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{2,15}$")
@@ -17,6 +17,21 @@ def sanitize_username(username: str) -> str:
             "Last.fm username must be 2-15 characters and contain only letters, numbers, hyphens, or underscores."
         )
     return username
+
+
+def validation_message(e: ValidationError) -> str:
+    """The first validation error, worded for the user.
+
+    Pydantic prefixes errors raised from our validators with "Value error, ";
+    this returns our own message without it.
+    """
+    errors = e.errors()
+    if not errors:
+        return "Invalid input."
+    original = errors[0].get("ctx", {}).get("error")
+    if isinstance(original, ValueError):
+        return str(original)
+    return errors[0]["msg"]
 
 
 # --- Last.fm API response models ---

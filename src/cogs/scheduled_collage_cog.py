@@ -16,6 +16,7 @@ from models import (
     WeeklySchedule,
     UserPreference,
     channels_to_post_today,
+    validation_message,
 )
 from services.db_service import (
     save_weekly_schedule,
@@ -100,7 +101,7 @@ class ScheduleWeeklyModal(discord.ui.Modal, title="Join Weekly Collage"):
                 discord_user_id=interaction.user.id,
             )
         except ValidationError as e:
-            error_msg = e.errors()[0]["msg"] if e.errors() else "Invalid input."
+            error_msg = validation_message(e)
             await interaction.response.send_message(error_msg, ephemeral=True)
             return
 

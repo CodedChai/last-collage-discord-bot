@@ -4,3 +4,7 @@ image_cache/
 *.db
 *.log
 .env
+
+# axx runtime state and reports
+.axx/
+build/axx/

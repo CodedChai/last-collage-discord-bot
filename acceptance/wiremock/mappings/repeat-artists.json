@@ -1,0 +1,35 @@
+{
+  "name": "repeat-artists",
+  "priority": 5,
+  "request": {
+    "method": "GET",
+    "urlPath": "/2.0/",
+    "queryParameters": {
+      "user": {
+        "equalTo": "axx_repeat"
+      },
+      "method": {
+        "equalTo": "user.getTopArtists"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "topartists": {
+        "artist": [
+          {
+            "name": "My Bloody Valentine",
+            "playcount": "25",
+            "@attr": {
+              "rank": "1"
+            }
+          }
+        ]
+      }
+    }
+  }
+}
