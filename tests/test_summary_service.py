@@ -498,7 +498,7 @@ class TestSplitMessage:
 
 class TestHiddenGem:
     def test_hidden_gem_with_high_playcount(self):
-        """Track with only 1 listener and >10 plays should be the hidden gem"""
+        """Track with only 1 listener and 10+ plays should be the hidden gem"""
         a = _make_user(
             "Alice",
             tracks={("Artist A", "Song A"): 15, ("Shared Artist", "Shared Song"): 5},
@@ -512,11 +512,18 @@ class TestHiddenGem:
         assert plays == 15
 
     def test_no_hidden_gem_when_playcount_too_low(self):
-        """Track with <=10 plays should not be hidden gem"""
-        a = _make_user("Alice", tracks={("Artist A", "Song A"): 10})
+        """Track with fewer than 10 plays should not be hidden gem"""
+        a = _make_user("Alice", tracks={("Artist A", "Song A"): 9})
         b = _make_user("Bob", tracks={("Artist B", "Song B"): 5})
         summary = compute_group_summary([a, b])
         assert summary.hidden_gem is None
+
+    def test_hidden_gem_at_exactly_ten_plays(self):
+        """10 plays is enough for the hidden gem"""
+        a = _make_user("Alice", tracks={("Artist A", "Song A"): 10})
+        b = _make_user("Bob", tracks={("Artist B", "Song B"): 5})
+        summary = compute_group_summary([a, b])
+        assert summary.hidden_gem == ("Alice", "Artist A - Song A", 10)
 
     def test_hidden_gem_picks_highest_playcount(self):
         """When multiple candidates exist, pick the one with highest playcount"""

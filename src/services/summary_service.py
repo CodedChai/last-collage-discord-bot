@@ -30,6 +30,9 @@ MIN_FAVORITE_TRACK_PLAYS = 1
 # Plays the giver needs before a track can be suggested to their in-sync partner.
 MIN_SUGGESTION_PLAYS = 2
 
+# Hidden Gem: a song only one person played this week, on repeat (10+ plays).
+MIN_HIDDEN_GEM_PLAYS = 10
+
 # At an equal head count, the more specific item wins the group anthem.
 _SPECIFICITY = {"track": 2, "album": 1, "artist": 0}
 
@@ -398,7 +401,7 @@ def compute_group_summary(users: list[UserListeningData]) -> GroupSummary:
 
     hidden_gem: Optional[tuple[str, str, int]] = None
     for track_tuple, (user, playcount) in gem_candidates.items():
-        if track_listeners_any[track_tuple] == 1 and playcount > 10:
+        if track_listeners_any[track_tuple] == 1 and playcount >= MIN_HIDDEN_GEM_PLAYS:
             if hidden_gem is None or playcount > hidden_gem[2]:
                 track_name = f"{track_tuple[0]} - {track_tuple[1]}"
                 hidden_gem = (user, track_name, playcount)
