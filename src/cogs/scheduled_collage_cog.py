@@ -1,8 +1,7 @@
-import asyncio
 import datetime
+import io
 import logging
 import traceback
-from zoneinfo import ZoneInfo
 
 import discord
 from discord import app_commands, ui
@@ -27,26 +26,34 @@ from services.db_service import (
     save_channel_schedule_day,
     save_user_preference,
     get_weekly_subscriber_count,
+    get_weekly_schedules_for_channel,
+    get_weekly_posts,
+    mark_weekly_post_posted,
+    save_weekly_posts,
 )
-from services.summary_service import compute_group_summary
-from services.suggestion_service import add_suggestions
-from formatters.summary_formatter import format_summary_text, split_message
-from services.weekly_collage_service import (
-    fetch_user_listening_data,
-    fetch_member_safe,
-    get_display_name,
-)
-from cogs.messaging import send_collage_from_data
+from services.durable_drop import Group
+from services.weekly_job import SCHEDULE_TIMES, Listener, WeeklyJob, render_channel
+from services.weekly_collage_service import fetch_member_safe, get_display_name
+from cogs.messaging import dm_owner, render_collage_message
 from services.metrics_service import track_command
 
 logger = logging.getLogger("lastfm_collage_bot.scheduled_collage_cog")
-
-CT = ZoneInfo("America/Chicago")
 
 DAY_OF_WEEK_OPTIONS = [
     discord.SelectOption(label=name, value=str(i), default=(i == DEFAULT_SUMMARY_DAY))
     for i, name in enumerate(DAY_NAMES)
 ]
+
+
+class WeeklyDbStore:
+    async def get(self, group: Group, day: datetime.date) -> list[dict]:
+        return await get_weekly_posts(group.guild_id, group.channel_id, day)
+
+    async def save(self, group: Group, day: datetime.date, items: list[dict]) -> None:
+        await save_weekly_posts(group.guild_id, group.channel_id, day, items)
+
+    async def mark_posted(self, group: Group, day: datetime.date, position: int) -> None:
+        await mark_weekly_post_posted(group.guild_id, group.channel_id, day, position)
 
 
 class SetWeeklyDayModal(discord.ui.Modal, title="Set Weekly Collage Day"):
@@ -141,6 +148,13 @@ class ScheduleWeeklyModal(discord.ui.Modal, title="Join Weekly Collage"):
 class ScheduledCollageCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self.job = WeeklyJob(
+            list_groups=self.list_groups,
+            render=self.render_group,
+            store=WeeklyDbStore(),
+            post=self.post_message,
+            notify=lambda text: dm_owner(self.bot, text),
+        )
 
     async def cog_load(self):
         self.post_weekly_collages.start()
@@ -171,82 +185,49 @@ class ScheduledCollageCog(commands.Cog):
             SetWeeklyDayModal(interaction.guild_id, interaction.channel_id)
         )
 
-    @tasks.loop(time=datetime.time(hour=9, minute=0, tzinfo=CT))
+    @tasks.loop(time=SCHEDULE_TIMES)
     async def post_weekly_collages(self):
-        now = datetime.datetime.now(CT)
-        await self._post_weekly_collages(now.weekday())
+        await self.job.tick(datetime.datetime.now(datetime.timezone.utc))
 
-    async def _post_weekly_collages(self, today_weekday: int):
+    # --- pieces the weekly job needs ---
+
+    async def list_groups(self, weekday: int) -> list[Group]:
+        """Channels the bot can see whose collage day is this weekday."""
         schedules = await get_all_weekly_schedules()
         settings = await get_all_channel_schedule_settings()
+        groups = []
+        for guild_id, channel_id in channels_to_post_today(schedules, settings, weekday):
+            guild = self.bot.get_guild(guild_id)
+            channel = guild.get_channel(channel_id) if guild else None
+            if channel is None:
+                continue
+            groups.append(Group(guild_id, channel_id, f"{guild.name} #{channel.name}"))
+        return groups
 
-        channels = channels_to_post_today(schedules, settings, today_weekday)
-
-        for (guild_id, channel_id), channel_schedules in channels.items():
-            await self._post_channel_collages(guild_id, channel_id, channel_schedules)
-
-    async def _post_channel_collages(
-        self, guild_id: int, channel_id: int, schedules: list[WeeklySchedule]
-    ):
-        guild = self.bot.get_guild(guild_id)
-        if guild is None:
-            return
-
-        channel = guild.get_channel(channel_id)
-        if channel is None:
-            return
-
-        semaphore = asyncio.Semaphore(3)
-
-        async def _limited_post(schedule: WeeklySchedule):
-            async with semaphore:
-                return await self._post_single_collage(guild, channel, schedule)
-
-        tasks = []
+    async def render_group(self, group: Group, strict: bool) -> list[dict]:
+        schedules = await get_weekly_schedules_for_channel(group.guild_id, group.channel_id)
+        guild = self.bot.get_guild(group.guild_id)
+        listeners = []
         for schedule in schedules:
-            tasks.append(asyncio.create_task(_limited_post(schedule)))
+            member = await fetch_member_safe(guild, schedule.discord_user_id) if guild else None
+            listeners.append(Listener(schedule.lastfm_username, get_display_name(member, schedule.lastfm_username)))
+        items = await render_channel(self.bot.session, listeners, strict, render_collage_message)
+        logger.info(f"Rendered {len(items)} weekly messages for {group.label}")
+        return items
 
-        user_data_list = []
-        for schedule, task in zip(schedules, tasks):
-            try:
-                _, listening_data = await task
-                if listening_data is not None:
-                    user_data_list.append(listening_data)
-            except Exception:
-                logger.error(
-                    f"Error posting weekly collage for {schedule.lastfm_username}",
-                    exc_info=True,
-                )
-
-        if len(user_data_list) >= 2:
-            summary = compute_group_summary(user_data_list)
-            await add_suggestions(self.bot.session, summary, user_data_list)
-            text = format_summary_text(summary)
-            for chunk in split_message(text):
-                await channel.send(chunk)
-
-    async def _post_single_collage(self, guild, channel, schedule):
-        member = await fetch_member_safe(guild, schedule.discord_user_id)
-        display_name = get_display_name(member, schedule.lastfm_username)
-
-        result = await fetch_user_listening_data(
-            self.bot.session, schedule.lastfm_username, display_name
-        )
-
-        title = f"{display_name}'s Weekly Collage"
-        has_albums = result.top_albums and result.top_albums.albums
-        has_tracks = result.top_tracks and result.top_tracks.tracks
-
-        if has_albums or has_tracks:
-            await send_collage_from_data(
-                channel, self.bot.session, title, result.top_tracks, result.top_albums,
-                top_artists=result.top_artists,
-            )
-
-        logger.info(
-            f"Posted weekly collage for {schedule.lastfm_username} in guild {guild.id}"
-        )
-        return display_name, result.listening_data
+    async def post_message(self, group: Group, row: dict) -> None:
+        channel = self.bot.get_channel(group.channel_id) or await self.bot.fetch_channel(group.channel_id)
+        kwargs = {}
+        if row["content"]:
+            kwargs["content"] = row["content"]
+        if row["embed"] is not None:
+            embed = discord.Embed.from_dict(row["embed"])
+            # Stamp it with when it's posted, not when it was rendered.
+            embed.timestamp = datetime.datetime.now(datetime.timezone.utc)
+            kwargs["embed"] = embed
+        if row["file"] is not None:
+            kwargs["file"] = discord.File(io.BytesIO(row["file"]), filename=row["filename"] or "collage.webp")
+        await channel.send(**kwargs)
 
     @post_weekly_collages.before_loop
     async def before_post_weekly_collages(self):

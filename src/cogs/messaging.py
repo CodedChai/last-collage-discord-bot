@@ -62,17 +62,8 @@ async def send_collage(destination, session, embed, top_albums, grid_size):
         await destination.send(embed=embed)
 
 
-@track_command("weekly_collage")
-async def send_collage_from_data(
-    destination,
-    session,
-    title: str,
-    top_tracks,
-    top_albums,
-    top_artists=None,
-    grid_size_str: str = "dynamic",
-):
-    """Send a collage from already-fetched data. Used by weekly scheduler to avoid double-fetching."""
+def build_collage_parts(title: str, top_tracks, top_albums, top_artists=None, grid_size_str: str = "dynamic"):
+    """Sort the week's data and return (embed, album list for the image, grid size)."""
     has_albums = top_albums and top_albums.albums
     has_tracks = top_tracks and top_tracks.tracks
 
@@ -85,6 +76,23 @@ async def send_collage_from_data(
     grid_size = resolve_grid_size(
         grid_size_str, top_albums.albums if has_albums else None
     )
-
     embed = build_collage_embed(title, top_tracks, "7day")
-    await send_collage(destination, session, embed, top_albums, grid_size)
+    return embed, (top_albums.albums if has_albums else None), grid_size
+
+
+@track_command("weekly_collage")
+async def render_collage_message(session, title: str, top_tracks, top_albums, top_artists=None):
+    """Render a weekly collage ahead of time: (embed as a dict, webp bytes or None)."""
+    embed, albums, grid_size = build_collage_parts(title, top_tracks, top_albums, top_artists)
+    if not albums:
+        return embed.to_dict(), None
+    buffer = await generate_collage(session, albums, grid_size)
+    embed.set_image(url="attachment://collage.webp")
+    return embed.to_dict(), buffer.getvalue()
+
+
+async def dm_owner(bot, text: str) -> None:
+    """DM the bot's owner (the team owner if the app belongs to a team)."""
+    app = await bot.application_info()
+    owner = app.team.owner if app.team and app.team.owner else app.owner
+    await owner.send(text)
