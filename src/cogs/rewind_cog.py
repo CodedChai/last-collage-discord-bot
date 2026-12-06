@@ -15,6 +15,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from cogs.messaging import dm_owner
 from services.db_service import get_all_weekly_schedules, get_rewind, mark_rewind_posted, save_rewind
 from services.metrics_service import track_command
 from services.rewind_job import SCHEDULE_TIMES, Group, RewindJob, produce
@@ -108,9 +109,7 @@ class RewindCog(commands.Cog):
             await channel.send(text or None, file=discord.File(io.BytesIO(png), filename=filename))
 
     async def dm_owner(self, text: str) -> None:
-        app = await self.bot.application_info()
-        owner = app.team.owner if app.team and app.team.owner else app.owner
-        await owner.send(text)
+        await dm_owner(self.bot, text)
 
     async def group_choices(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
         schedules = await get_all_weekly_schedules()

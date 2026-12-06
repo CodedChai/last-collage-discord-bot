@@ -1,3 +1,5 @@
+import datetime
+import json
 import logging
 import os
 import time
@@ -11,6 +13,9 @@ from services.metrics_service import DB_QUERY_LATENCY, DB_QUERY_COUNT
 logger = logging.getLogger("lastfm_collage_bot.db_service")
 
 DATABASE_URL = os.getenv("DATABASE_URL")
+
+# Saved weekly collage messages are only needed until they're posted.
+WEEKLY_POSTS_KEEP_DAYS = 30
 
 
 class DatabaseService:
@@ -61,6 +66,22 @@ class DatabaseService:
                     png BYTEA,
                     posted_at TIMESTAMPTZ,
                     PRIMARY KEY (guild_id, channel_id, year, position)
+                )
+                """
+            )
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS weekly_posts (
+                    guild_id BIGINT NOT NULL,
+                    channel_id BIGINT NOT NULL,
+                    post_date DATE NOT NULL,
+                    position INTEGER NOT NULL,
+                    content TEXT,
+                    embed JSONB,
+                    file BYTEA,
+                    filename TEXT,
+                    posted_at TIMESTAMPTZ,
+                    PRIMARY KEY (guild_id, channel_id, post_date, position)
                 )
                 """
             )
@@ -258,6 +279,68 @@ class DatabaseService:
                 guild_id, channel_id, year, position,
             )
 
+    # --- Weekly collages: rendered messages saved before posting, so a restart can resume ---
+
+    async def save_weekly_posts(self, guild_id: int, channel_id: int, post_date: datetime.date, items: list[dict]) -> None:
+        """Replace a channel's saved weekly messages for a date, in posting order.
+
+        Each item has content, embed (a dict), file (bytes) and filename, any of
+        which may be None. Saved messages older than WEEKLY_POSTS_KEEP_DAYS are
+        cleared out at the same time.
+        """
+        async with self._track_query("save_weekly_posts"):
+            async with self.pool.acquire() as conn:
+                async with conn.transaction():
+                    await conn.execute(
+                        "DELETE FROM weekly_posts WHERE post_date < $1",
+                        post_date - datetime.timedelta(days=WEEKLY_POSTS_KEEP_DAYS),
+                    )
+                    await conn.execute(
+                        "DELETE FROM weekly_posts WHERE guild_id = $1 AND channel_id = $2 AND post_date = $3",
+                        guild_id, channel_id, post_date,
+                    )
+                    await conn.executemany(
+                        """
+                        INSERT INTO weekly_posts (guild_id, channel_id, post_date, position, content, embed, file, filename)
+                        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+                        """,
+                        [
+                            (
+                                guild_id, channel_id, post_date, i, item.get("content"),
+                                json.dumps(item["embed"]) if item.get("embed") is not None else None,
+                                item.get("file"), item.get("filename"),
+                            )
+                            for i, item in enumerate(items)
+                        ],
+                    )
+
+    async def get_weekly_posts(self, guild_id: int, channel_id: int, post_date: datetime.date) -> list[dict]:
+        async with self._track_query("get_weekly_posts"):
+            rows = await self.pool.fetch(
+                """
+                SELECT position, content, embed, file, filename, posted_at FROM weekly_posts
+                WHERE guild_id = $1 AND channel_id = $2 AND post_date = $3 ORDER BY position
+                """,
+                guild_id, channel_id, post_date,
+            )
+            out = []
+            for r in rows:
+                row = dict(r)
+                if row["embed"] is not None:
+                    row["embed"] = json.loads(row["embed"])
+                out.append(row)
+            return out
+
+    async def mark_weekly_post_posted(self, guild_id: int, channel_id: int, post_date: datetime.date, position: int) -> None:
+        async with self._track_query("mark_weekly_post_posted"):
+            await self.pool.execute(
+                """
+                UPDATE weekly_posts SET posted_at = now()
+                WHERE guild_id = $1 AND channel_id = $2 AND post_date = $3 AND position = $4
+                """,
+                guild_id, channel_id, post_date, position,
+            )
+
 
 _db: DatabaseService | None = None
 
@@ -339,3 +422,15 @@ async def get_rewind(guild_id: int, channel_id: int, year: int) -> list[dict]:
 
 async def mark_rewind_posted(guild_id: int, channel_id: int, year: int, position: int) -> None:
     await get_db().mark_rewind_posted(guild_id, channel_id, year, position)
+
+
+async def save_weekly_posts(guild_id: int, channel_id: int, post_date: datetime.date, items: list[dict]) -> None:
+    await get_db().save_weekly_posts(guild_id, channel_id, post_date, items)
+
+
+async def get_weekly_posts(guild_id: int, channel_id: int, post_date: datetime.date) -> list[dict]:
+    return await get_db().get_weekly_posts(guild_id, channel_id, post_date)
+
+
+async def mark_weekly_post_posted(guild_id: int, channel_id: int, post_date: datetime.date, position: int) -> None:
+    await get_db().mark_weekly_post_posted(guild_id, channel_id, post_date, position)
