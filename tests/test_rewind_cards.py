@@ -63,7 +63,10 @@ def test_url_variants_try_other_sizes_and_extensions():
     assert url_variants("https://cdn.discordapp.com/avatars/1/x.png") == ["https://cdn.discordapp.com/avatars/1/x.png"]
 
 
-def test_deepest_cut_caption_names_the_artist():
+def test_captions_are_only_song_links():
     data = build()
-    text = caption("deepest_cut", data)
-    assert data.deepest.artist in text and "Last.fm" in text
+    for slug in ("mega_collage", "whos_in_sync", "taste_web", "mainstream_meter", "patient_zero",
+                 "deepest_cut", "time_capsule"):
+        assert caption(slug, data) == ""
+    if data.anthem:
+        assert caption("group_favorites", data).startswith(f"[{data.anthem.artist} - ")
