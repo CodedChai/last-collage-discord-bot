@@ -95,4 +95,6 @@ async def dm_owner(bot, text: str) -> None:
     """DM the bot's owner (the team owner if the app belongs to a team)."""
     app = await bot.application_info()
     owner = app.team.owner if app.team and app.team.owner else app.owner
-    await owner.send(text)
+    # A team owner is a TeamMember, which can't be messaged; fetch the real user.
+    user = bot.get_user(owner.id) or await bot.fetch_user(owner.id)
+    await user.send(text)
