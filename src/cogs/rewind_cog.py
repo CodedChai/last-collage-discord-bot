@@ -105,7 +105,7 @@ class RewindCog(commands.Cog):
         if png is None:
             await channel.send(text)
         else:
-            await channel.send(text, file=discord.File(io.BytesIO(png), filename=filename))
+            await channel.send(text or None, file=discord.File(io.BytesIO(png), filename=filename))
 
     async def dm_owner(self, text: str) -> None:
         app = await self.bot.application_info()
@@ -182,7 +182,7 @@ class RewindCog(commands.Cog):
             channel = interaction.channel
             await channel.send("**[REWIND PREVIEW]** " + intro)
             for slug, cap, png in cards:
-                await channel.send(cap, file=discord.File(io.BytesIO(png), filename=f"rewind_{slug}.png"))
+                await channel.send(cap or None, file=discord.File(io.BytesIO(png), filename=f"rewind_{slug}.png"))
             return
 
         await interaction.followup.send("**[REWIND PREVIEW]** " + intro, ephemeral=True)
